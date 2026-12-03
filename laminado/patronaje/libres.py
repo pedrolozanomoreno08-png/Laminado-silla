@@ -191,6 +191,30 @@ def evaluar_libre(d: DesarrolloLibre, op: OpcionesPatronaje, molde) -> dict:
     return inf
 
 
+def _dividir(caras, lado_a, G, Af, a_min):
+    """Parte las caras en dos (máscara ``lado_a``) en trozos conexos; los fragmentos pequeños que
+    deja el plano de corte se unen al trozo grande vecino en vez de ser piezas aparte."""
+    trozos = []
+    for parte in (caras[lado_a], caras[~lado_a]):
+        if len(parte) == 0:
+            continue
+        nn, ll = connected_components(G[parte][:, parte], directed=False)
+        trozos += [parte[ll == k] for k in range(nn)]
+    trozos.sort(key=lambda t: -Af[t].sum())
+    grandes = [t for t in trozos if Af[t].sum() >= a_min] or trozos[:1]
+    for t in trozos:
+        if any(t is g for g in grandes):
+            continue
+        # unir al grande con el que comparte más aristas
+        mejor, n_mejor = 0, -1
+        for k, g in enumerate(grandes):
+            n = G[t][:, g].nnz
+            if n > n_mejor:
+                mejor, n_mejor = k, n
+        grandes[mejor] = np.r_[grandes[mejor], t]
+    return grandes
+
+
 def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, apertura,
                     molde=None, progreso=None, G=None) -> list[Patron]:
     """Patrones que cubren las caras ``region`` (máscara sobre el molde ``M``)."""
@@ -223,8 +247,14 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     else:
         dg = np.full(M.nf, np.inf)
     for lado, etq in lados:
+        base = region & ((lado_cara == lado) if op.particion else True)
+        # distancia al borde del trozo: un resto estrecho (todo él a menos de medio solape de su
+        # borde) lo cubren los patrones vecinos, que se amplían ese medio solape
+        d_borde = _distancia_desde(G, ~base, op.solape / 2 + 1.0) if base.any() else None
         comps = [c for (l_, e_, c) in todos_comps if l_ == lado
-                 and (Af[c].sum() >= a_min or not np.all(dg[c] <= max(op.margen_particion, op.solape / 2)))]
+                 and (Af[c].sum() >= a_min or not (
+                     np.all(dg[c] <= max(op.margen_particion, op.solape / 2))
+                     or np.all(d_borde[c] <= op.solape / 2)))]
         comps.sort(key=lambda c: -Af[c].sum())
         k_pat = 0
         pendientes = [c for c in comps]
@@ -269,14 +299,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                     corte = float(np.median(proy))
                 lo, hi = proy.min() + minimo, proy.max() - minimo
                 corte = float(np.clip(corte, lo, hi))
-                partes = [caras[proy < corte], caras[proy >= corte]]
-                # cada parte puede quedar en varios trozos conexos
-                for parte in partes[::-1]:
-                    m_ = np.zeros(M.nf, bool)
-                    m_[parte] = True
-                    nn, ll = connected_components(G[parte][:, parte], directed=False)
-                    for kk in range(nn):
-                        pendientes.insert(0, parte[ll == kk])
+                pendientes[:0] = _dividir(caras, proy < corte, G, Af, a_min)
                 continue
             if not np.isfinite(d.X).all():
                 if progreso:
