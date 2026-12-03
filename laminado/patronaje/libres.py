@@ -101,6 +101,19 @@ def _contorno_caras(X, F, caras):
     return polis[int(np.argmax(ar))]
 
 
+def lados_suavizados(M: TriMesh, a, G=None, pasadas: int = 4) -> np.ndarray:
+    """Mitad del molde de cada cara (−1/+1): signo de n·a, con un filtro de mayoría entre caras
+    vecinas para que la línea de partición (donde n·a ≈ 0) no deje caras sueltas al otro lado."""
+    G = G if G is not None else _grafo_caras(M)
+    v = M.face_normals @ np.asarray(a, float)
+    lado = np.where(v >= 0, 1.0, -1.0)
+    A = (G > 0).astype(float)
+    for _ in range(pasadas):
+        suma = A @ lado + lado
+        lado = np.where(np.abs(v) > 0.25, np.sign(v), np.where(suma >= 0, 1.0, -1.0))
+    return lado
+
+
 def _grafo_caras(m: TriMesh):
     ef = m.edge_faces
     ok = (ef[:, 1] >= 0)
@@ -185,18 +198,33 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     molde = molde if molde is not None else Consultor(M)
     G = G if G is not None else _grafo_caras(M)
     a = np.asarray(apertura, float)
-    lado_cara = np.sign(M.face_normals @ a)
     C = M.face_centroids
     Af = M.face_areas
+    lado_cara = lados_suavizados(M, a, G)
     out = []
     lados = [(-1, "I"), (+1, "D")] if op.particion else [(0, "")]
+    # trozos de cada mitad; los pequeños que quedan dentro de la vuelta de partición o del solape
+    # de un trozo grande ya están cubiertos por él y no generan patrón
+    todos_comps = []
     for lado, etq in lados:
         base = region & ((lado_cara == lado) if op.particion else True)
         if not base.any():
             continue
         sub_idx = np.nonzero(base)[0]
         n, lab = connected_components(G[sub_idx][:, sub_idx], directed=False)
-        comps = [sub_idx[lab == k] for k in range(n)]
+        todos_comps += [(lado, etq, sub_idx[lab == k]) for k in range(n)]
+    a_min = op.longitud_min ** 2
+    grandes = np.zeros(M.nf, bool)
+    for lado, etq, c in todos_comps:
+        if Af[c].sum() >= a_min:
+            grandes[c] = True
+    if grandes.any():
+        dg = _distancia_desde(G, grandes, max(op.margen_particion, op.solape / 2) + 1.0)
+    else:
+        dg = np.full(M.nf, np.inf)
+    for lado, etq in lados:
+        comps = [c for (l_, e_, c) in todos_comps if l_ == lado
+                 and (Af[c].sum() >= a_min or not np.all(dg[c] <= max(op.margen_particion, op.solape / 2)))]
         comps.sort(key=lambda c: -Af[c].sum())
         k_pat = 0
         pendientes = [c for c in comps]
@@ -322,7 +350,7 @@ def cobertura_tubos(M: TriMesh, patrones: list[Patron], tol: float = 1.6) -> np.
 
 
 def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_libres=None,
-                   progreso=None) -> list[Patron]:
+                   progreso=None, tubos_calculados: list | None = None) -> list[Patron]:
     """Patronaje completo: tubos por secciones y el resto con patrones libres.
 
     ``zonas_tubo``: {nombre: máscara de caras}. ``zonas_libres``: {nombre: máscara} para nombrar
@@ -330,8 +358,8 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     from ..geom.consulta import Consultor
     from .patrones import apertura_automatica
     a = np.asarray(op.apertura if op.apertura is not None else apertura_automatica(M), float)
-    todos = []
-    for nombre, caras in zonas_tubo.items():
+    todos = list(tubos_calculados or [])
+    for nombre, caras in ({} if tubos_calculados is not None else zonas_tubo).items():
         sub, _, _ = M.submalla(caras)
         try:
             todos += patrones_zona_tubular(sub, nombre, op, a, progreso=progreso)
