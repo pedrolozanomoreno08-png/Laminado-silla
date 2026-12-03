@@ -289,6 +289,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                 progreso(f"{nombre} {etq}: {Af[caras].sum():.0f} mm² "
                          f"{'OK' if inf['fabricable'] else '; '.join(inf['motivos'])}")
             minimo = op.longitud_min_forma if inf.get("solo_forma") else op.longitud_min
+            partes = None
             if not inf["fabricable"] and extension >= 2 * minimo:
                 masa = inf["_masa_caras"][neto_sub]
                 if masa.sum() > 0:
@@ -299,8 +300,11 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                     corte = float(np.median(proy))
                 lo, hi = proy.min() + minimo, proy.max() - minimo
                 corte = float(np.clip(corte, lo, hi))
-                pendientes[:0] = _dividir(caras, proy < corte, G, Af, a_min)
-                continue
+                partes = _dividir(caras, proy < corte, G, Af, max(50.0, 0.15 * a_min))
+                if len(partes) >= 2:
+                    pendientes[:0] = partes
+                    continue
+                # el corte no separa dos trozos útiles: no se puede dividir más
             if not np.isfinite(d.X).all():
                 if progreso:
                     progreso(f"{nombre} {etq}: zona de {Af[caras].sum():.0f} mm² sin desarrollo válido "
