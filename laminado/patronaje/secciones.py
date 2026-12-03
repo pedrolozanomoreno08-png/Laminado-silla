@@ -275,6 +275,8 @@ def seguir_eje(m: TriMesh, paso: float = 4.0, tol: float = 0.01, max_iter: int =
             sv.append(s)
             pv.append(sec.longitud)
         nuevos = np.array(nuevos)
+        if len(nuevos) < 4:
+            raise ValueError("Tramo de tubo demasiado corto")
         cambio = np.linalg.norm(nuevos - eje.punto(np.array(sv)), axis=1).max()
         tck, L = _ajustar(nuevos, tol)
         if cambio < tol:
