@@ -546,7 +546,7 @@ def cobertura_tubos(M: TriMesh, patrones: list[Patron], tol: float = 1.6) -> np.
 
 
 def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_libres=None,
-                   progreso=None, tubos_calculados: list | None = None) -> list[Patron]:
+                   progreso=None, tubos_calculados: list | None = None, procesar=None) -> list[Patron]:
     """Patronaje completo: tubos por secciones y el resto con patrones libres.
 
     ``zonas_tubo``: {nombre: máscara de caras}. ``zonas_libres``: {nombre: máscara} para nombrar
@@ -583,12 +583,15 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     nombres = dict(zonas_libres or {})
     molde = Consultor(M)
     asignado = np.zeros(M.nf, bool)
+    # ``procesar``: sólo estas zonas (para repartir el cálculo en varios procesos); la asignación
+    # de caras a zonas es la misma en todos
     for nombre, caras in nombres.items():
         reg = resto & caras & ~asignado
         if reg.any():
-            todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte)
+            if procesar is None or nombre in procesar:
+                todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte)
             asignado |= reg
     reg = resto & ~asignado
-    if reg.any():
+    if reg.any() and (procesar is None or "RESTO" in procesar):
         todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G, recorte)
     return todos
