@@ -157,7 +157,7 @@ class DialogoPatronaje(QtWidgets.QDialog):
         f.addRow("Orientaciones a comprobar (°)", self.ori)
         self.tol = caja(1.0, 0.1, 20, dec=2)
         f.addRow("Tolerancia de forma", self.tol)
-        self.lmin = caja(25.0, 5, 1000)
+        self.lmin = caja(15.0, 5, 1000)
         f.addRow("Largo mínimo de un patrón", self.lmin)
         fila = QtWidgets.QHBoxLayout()
         self.carpeta = QtWidgets.QLineEdit()
@@ -192,7 +192,7 @@ class DialogoPatronaje(QtWidgets.QDialog):
         op = OpcionesPatronaje(apertura=self.apertura.currentData(), particion=self.particion.isChecked(),
                                paso_secciones=self.paso.value(), solape=self.solape.value(),
                                margen_particion=self.margen.value(), orientaciones=oris or (0.0,),
-                               cizalla_max=mat.cizalla_aviso, tolerancia_forma=self.tol.value(),
+                               cizalla_max=mat.cizalla_limite, tolerancia_forma=self.tol.value(),
                                longitud_min=self.lmin.value())
         return op, tubos, [i.text() for i in self.uniones.selectedItems()], self.carpeta.text().strip()
 

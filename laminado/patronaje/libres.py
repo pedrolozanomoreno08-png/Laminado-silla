@@ -150,6 +150,34 @@ def _distancia_desde(G, caras, limite):
     return d
 
 
+def _drapear_mejor(m3, molde, semilla, direccion, neto, op, darts=None):
+    """Tejido sobre el trozo: red geodésica desde el centro y, si pasa de la cizalla admisible o no
+    cubre, drapeado de mínima energía (el laminador alisando la tela desde el centro). Se queda el
+    de menor cizalla máxima en la zona neta. Devuelve (resultado, |cizalla|, cubierto, máx)."""
+    from ..drapeado.simular import OpcionesDrapeado, simular_capa
+    mejor = (None, None, None, np.inf)
+    for estr in ("geodesica", "energia"):
+        try:
+            r = simular_capa(m3, molde, semilla, direccion,
+                             OpcionesDrapeado(estrategia=estr, h=op.h_simulacion, relajar_darts=True),
+                             darts=darts)
+        except Exception:                                       # noqa: BLE001
+            continue
+        if r.malla.nf != m3.nf:
+            continue
+        g = np.abs(r.cizalla())
+        cub = r.cara_cubierta()
+        sel = cub & neto
+        gmax = float(np.nanmax(g[sel])) if sel.any() else 90.0
+        if m3.face_areas[sel].sum() < 0.95 * m3.face_areas[neto].sum():
+            gmax = max(gmax, 90.0)
+        if gmax < mejor[3]:
+            mejor = (r, g, cub, gmax)
+        if gmax <= op.cizalla_max:
+            break
+    return mejor
+
+
 def evaluar_libre(d: DesarrolloLibre, op: OpcionesPatronaje, molde) -> dict:
     from ..drapeado.simular import OpcionesDrapeado, simular_capa
     inf = {}
@@ -178,16 +206,11 @@ def evaluar_libre(d: DesarrolloLibre, op: OpcionesPatronaje, molde) -> dict:
     Xv = d.X
     for ang in op.orientaciones:
         a = np.radians(ang)
-        try:
-            r = simular_capa(m3, molde, semilla, np.cos(a) * t + np.sin(a) * b,
-                             OpcionesDrapeado(estrategia="geodesica", h=op.h_simulacion))
-        except Exception as e:                                  # noqa: BLE001
-            motivos.append(f"simulación a {ang:g}° fallida ({e})")
+        r, g, cub, gmax = _drapear_mejor(m3, molde, semilla, np.cos(a) * t + np.sin(a) * b, neto, op)
+        if r is None:
+            motivos.append(f"simulación a {ang:g}° fallida")
             continue
-        g = np.abs(r.cizalla())
-        cub = r.cara_cubierta()
         sel = cub & neto
-        gmax = float(np.nanmax(g[sel])) if sel.any() else 90.0
         okv = np.zeros(m3.nv, bool)
         okv[m3.F[cub].ravel()] = True
         dif, transf = _alinear(Xv[okv], r.uv[okv]) if okv.sum() > 3 else (np.inf, None)
@@ -286,20 +309,10 @@ def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_dart
         res, peor = {}, 0.0
         for ang in op.orientaciones:
             a = np.radians(ang)
-            try:
-                r = simular_capa(m3, molde, semilla, np.cos(a) * t + np.sin(a) * b,
-                                 OpcionesDrapeado(estrategia="geodesica", h=op.h_simulacion,
-                                                  relajar_darts=True), darts=darts)
-            except Exception:                                  # noqa: BLE001
+            r, g, cub, gmax = _drapear_mejor(m3, molde, semilla, np.cos(a) * t + np.sin(a) * b, neto, op,
+                                             darts=darts)
+            if r is None:
                 return mejor
-            if r.malla.nf != m3.nf:
-                return mejor
-            g = np.abs(r.cizalla())
-            cub = r.cara_cubierta()
-            sel = cub & neto
-            gmax = float(np.nanmax(g[sel])) if sel.any() else 90.0
-            if 100 * m3.face_areas[sel].sum() / m3.face_areas[neto].sum() < 95:
-                gmax = 90.0
             res[ang] = r
             peor = max(peor, gmax)
             # la deformación que queda guía el siguiente dart
@@ -315,7 +328,13 @@ def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_dart
 
 def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, apertura,
                     molde=None, progreso=None, G=None, recorte=None) -> list[Patron]:
-    """Patrones que cubren las caras ``region`` (máscara sobre el molde ``M``)."""
+    """Patrones que cubren las caras ``region`` (máscara sobre el molde ``M``), todos fabricables.
+
+    Cada trozo (por mitad del molde y conexo) se resuelve, por orden, con: un patrón único (el
+    desarrollo, si el tejido lo cubre a todas las orientaciones dentro de la cizalla y la forma);
+    un patrón por orientación (si sólo difiere la forma); cortes en V; y, si nada basta, se divide
+    por un plano perpendicular a su dirección principal por la mediana de la deformación. Al final
+    se intenta unir cada trozo con sus vecinos y se acepta la unión si sigue siendo fabricable."""
     from ..geom.consulta import Consultor
     molde = molde if molde is not None else Consultor(M)
     G = G if G is not None else _grafo_caras(M)
@@ -323,10 +342,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     C = M.face_centroids
     Af = M.face_areas
     lado_cara = lados_suavizados(M, a, G)
-    out = []
     lados = [(-1, "I"), (+1, "D")] if op.particion else [(0, "")]
-    # trozos de cada mitad; los pequeños que quedan dentro de la vuelta de partición o del solape
-    # de un trozo grande ya están cubiertos por él y no generan patrón
     todos_comps = []
     for lado, etq in lados:
         base = region & ((lado_cara == lado) if op.particion else True)
@@ -340,119 +356,142 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     for lado, etq, c in todos_comps:
         if Af[c].sum() >= a_min:
             grandes[c] = True
-    if grandes.any():
-        dg = _distancia_desde(G, grandes, max(op.margen_particion, op.solape / 2) + 1.0)
-    else:
-        dg = np.full(M.nf, np.inf)
+    lim = max(op.margen_particion, op.solape / 2)
+    dg = _distancia_desde(G, grandes, lim + 1.0) if grandes.any() else np.full(M.nf, np.inf)
+
+    def resolver(caras, lado):
+        """Intenta cubrir las caras con un patrón fabricable. Devuelve un dict con 'ok' y, si se
+        consigue, 'patrones' = [(sufijo, X (nv,2), malla, neto_sub, inf)]."""
+        neto = np.zeros(M.nf, bool)
+        neto[caras] = True
+        dist = _distancia_desde(G, neto, max(op.solape / 2, op.margen_particion, 8.0) + 1.0)
+        ext = neto | ((dist <= op.solape / 2) & ((lado_cara == lado) | (not op.particion)))
+        if op.particion:
+            ext |= (dist <= op.margen_particion) & (lado_cara != lado)
+        if recorte is not None:
+            ext |= recorte & (dist <= 8.0)          # hasta el borde de la pieza (se recorta)
+        ie = np.nonzero(ext)[0]
+        nc, lc = connected_components(G[ie][:, ie], directed=False)
+        ext[:] = False
+        ext[ie[np.isin(lc, np.unique(lc[neto[ie]]))]] = True
+        sub, _, caras_sub = M.submalla(ext)
+        neto_sub = neto[caras_sub]
+        P = C[caras] - C[caras].mean(0)
+        w, U = np.linalg.eigh((P * Af[caras, None]).T @ P)
+        proy = P @ U[:, -1]
+        res = {"ok": False, "proy": proy, "extension": float(np.ptp(proy)), "area": float(Af[caras].sum())}
+        d = desarrollar_libre(sub, neto_sub)
+        if not np.isfinite(d.X).all():
+            res["masa"] = np.ones(len(caras))
+            res["motivos"] = ["desarrollo no válido"]
+            return res
+        inf = evaluar_libre(d, op, molde)
+        res["masa"] = inf["_masa_caras"][neto_sub]
+        res["motivos"] = inf["motivos"]
+        uvs = {o: inf.pop(f"_uv_{o:g}", None) for o in op.orientaciones}
+        masa_sub = inf.pop("_masa_caras")
+        base_inf = dict(inf, caras_netas=caras)
+        res["respaldo"] = ("", d.X, sub, neto_sub, dict(base_inf, fabricable=False))
+        if inf["fabricable"]:
+            res.update(ok=True, patrones=[("", d.X, sub, neto_sub, base_inf)])
+            return res
+        if inf["solo_forma"] and all(v is not None and np.isfinite(v).all() for v in uvs.values()):
+            res.update(ok=True, patrones=[
+                (f"-{o:g}°" if len(uvs) > 1 else "", X, sub, neto_sub,
+                 dict(base_inf, fabricable=True, orientacion=o,
+                      motivos=["patrón distinto para cada orientación"])) for o, X in uvs.items()])
+            return res
+        con_darts = probar_darts(sub, neto_sub, op, molde, masa_sub)
+        if con_darts is not None:
+            res_d, n_d, peor = con_darts
+            pats = []
+            for o, r in res_d.items():
+                inf_d = dict(base_inf, fabricable=True, cizalla_max=peor, darts=n_d, orientacion=o,
+                             motivos=[f"{n_d} corte(s) en V (dart); patrón de la simulación a {o:g}°"])
+                pats.append((f"-{o:g}°" if len(res_d) > 1 else "", r.uv, r.malla, neto_sub, inf_d))
+            res.update(ok=True, patrones=pats)
+        return res
+
+    def dividir(caras, res):
+        minimo = op.longitud_min
+        proy = res["proy"]
+        if res["extension"] < 2 * minimo:
+            return None
+        masa = res["masa"]
+        if masa.sum() > 0:
+            orden = np.argsort(proy)
+            cum = np.cumsum(masa[orden]) / masa.sum()
+            corte = float(proy[orden][min(np.searchsorted(cum, 0.5), len(orden) - 1)])
+        else:
+            corte = float(np.median(proy))
+        corte = float(np.clip(corte, proy.min() + minimo, proy.max() - minimo))
+        partes = _dividir(caras, proy < corte, G, Af, max(50.0, 0.15 * a_min))
+        return partes if len(partes) >= 2 else None
+
+    out = []
     for lado, etq in lados:
         base = region & ((lado_cara == lado) if op.particion else True)
-        # distancia al borde del trozo: un resto estrecho (todo él a menos de medio solape de su
-        # borde) lo cubren los patrones vecinos, que se amplían ese medio solape
         d_borde = _distancia_desde(G, ~base, op.solape / 2 + 1.0) if base.any() else None
         comps = [c for (l_, e_, c) in todos_comps if l_ == lado
-                 and (Af[c].sum() >= a_min or not (
-                     np.all(dg[c] <= max(op.margen_particion, op.solape / 2))
-                     or np.all(d_borde[c] <= op.solape / 2)))]
+                 and (Af[c].sum() >= a_min or not (np.all(dg[c] <= lim)
+                                                     or np.all(d_borde[c] <= op.solape / 2)))]
         comps.sort(key=lambda c: -Af[c].sum())
-        k_pat = 0
-        pendientes = [c for c in comps]
+        finales = []                                   # [(caras, resultado)]
+        pendientes = list(comps)
         while pendientes:
             caras = pendientes.pop(0)
-            neto = np.zeros(M.nf, bool)
-            neto[caras] = True
-            dist = _distancia_desde(G, neto, max(op.solape / 2, op.margen_particion) + 1.0)
-            ext = neto | ((dist <= op.solape / 2) & ((lado_cara == lado) | (not op.particion)))
-            if op.particion:
-                ext |= (dist <= op.margen_particion) & (lado_cara != lado)
-            if recorte is not None:
-                ext |= recorte & (dist <= 8.0)          # hasta el borde de la pieza (se recorta)
-            # sólo la parte de la ampliación conectada a la zona neta
-            ie = np.nonzero(ext)[0]
-            nc, lc = connected_components(G[ie][:, ie], directed=False)
-            buenas = np.unique(lc[neto[ie]])
-            ext[:] = False
-            ext[ie[np.isin(lc, buenas)]] = True
-            sub, _, caras_sub = M.submalla(ext)
-            neto_sub = neto[caras_sub]
-            d = desarrollar_libre(sub, neto_sub)
-            if not np.isfinite(d.X).all():
-                inf = {"fabricable": False, "solo_forma": False, "motivos": ["desarrollo no válido"],
-                       "_masa_caras": sub.face_areas.copy()}
-            else:
-                inf = evaluar_libre(d, op, molde)
-            P = C[caras] - C[caras].mean(0)
-            w, U = np.linalg.eigh((P * Af[caras, None]).T @ P)
-            eje = U[:, -1]
-            proy = P @ eje
-            extension = float(np.ptp(proy))
+            res = resolver(caras, lado)
             if progreso:
-                progreso(f"{nombre} {etq}: {Af[caras].sum():.0f} mm² "
-                         f"{'OK' if inf['fabricable'] else '; '.join(inf['motivos'])}")
-            minimo = op.longitud_min_forma if inf.get("solo_forma") else op.longitud_min
-            partes = None
-            if not inf["fabricable"] and not inf.get("solo_forma") and np.isfinite(d.X).all():
-                # antes de trocear: cortes en V (como en taller) en la zona más deformada
-                con_darts = probar_darts(sub, neto_sub, op, molde, inf["_masa_caras"])
-                if con_darts is not None:
-                    res_d, n_d, peor = con_darts
-                    k_pat += 1
-                    nom = f"{nombre}-{etq}{k_pat}" if etq else f"{nombre}-{k_pat}"
-                    if progreso:
-                        progreso(f"{nombre} {etq}: {Af[caras].sum():.0f} mm² OK con {n_d} dart(s), "
-                                 f"cizalla {peor:.1f}°")
-                    for o, r in res_d.items():
-                        X = r.uv - r.uv.min(0)
-                        cc = contorno_suave(_contorno_caras(X, r.malla.F, np.arange(r.malla.nf)), sigma=0.6)
-                        cn = contorno_suave(_contorno_caras(X, r.malla.F, np.nonzero(neto_sub)[0]), sigma=0.6)
-                        c0 = cn.mean(0)
-                        ejeplano = np.array([c0 - [0.4 * np.ptp(cn[:, 0]), 0], c0 + [0.4 * np.ptp(cn[:, 0]), 0]])
-                        inf_d = {k: v for k, v in inf.items() if not k.startswith("_")}
-                        inf_d.update(fabricable=True, motivos=[f"{n_d} corte(s) en V (dart); patrón de "
-                                                               f"la simulación a {o:g}°"],
-                                     cizalla_max=peor, darts=n_d, orientacion=o, caras_netas=caras)
-                        dd = DesarrolloLibre(r.malla, X, neto_sub, d.residuo_max, d.residuo_rms)
-                        out.append(Patron(f"{nom}-{o:g}°" if len(res_d) > 1 else nom, nombre, etq, 0.0,
-                                          extension, cc, cn, ejeplano, dd, inf_d))
-                    continue
-            if not inf["fabricable"] and extension >= 2 * minimo:
-                masa = inf["_masa_caras"][neto_sub]
-                if masa.sum() > 0:
-                    orden = np.argsort(proy)
-                    cum = np.cumsum(masa[orden]) / masa.sum()
-                    corte = float(proy[orden][np.searchsorted(cum, 0.5)])
-                else:
-                    corte = float(np.median(proy))
-                lo, hi = proy.min() + minimo, proy.max() - minimo
-                corte = float(np.clip(corte, lo, hi))
-                partes = _dividir(caras, proy < corte, G, Af, max(50.0, 0.15 * a_min))
-                if len(partes) >= 2:
+                progreso(f"{nombre} {etq}: {res['area']:.0f} mm² "
+                         + ("OK" if res["ok"] else "; ".join(res["motivos"])[:160]))
+            if not res["ok"]:
+                partes = dividir(caras, res)
+                if partes:
                     pendientes[:0] = partes
                     continue
-                # el corte no separa dos trozos útiles: no se puede dividir más
-            if not np.isfinite(d.X).all():
-                if progreso:
-                    progreso(f"{nombre} {etq}: zona de {Af[caras].sum():.0f} mm² sin desarrollo válido "
-                             "(revisar la malla)")
-                continue
-            uvs = {o: inf.pop(f"_uv_{o:g}", None) for o in op.orientaciones}
-            inf.pop("_masa_caras", None)
-            variantes = None
-            if not inf["fabricable"] and inf["solo_forma"] and all(v is not None for v in uvs.values()):
-                variantes = uvs
-                inf["fabricable"] = True
-                inf["motivos"] = ["patrón distinto para cada orientación"]
-            elif not inf["fabricable"]:
-                inf["motivos"].append(f"zona de {extension:.0f} mm: no se puede dividir más")
-            k_pat += 1
+            finales.append((caras, res))
+        # optimización: unir trozos vecinos mientras el resultado siga siendo fabricable
+        cambiado = True
+        intentos = 0
+        while cambiado and intentos < 4 * len(finales) + 4:
+            cambiado = False
+            orden = sorted(range(len(finales)), key=lambda k: finales[k][1]["area"])
+            for k in orden:
+                ck = finales[k][0]
+                vecinos = [j for j in range(len(finales)) if j != k and G[ck][:, finales[j][0]].nnz > 0]
+                vecinos.sort(key=lambda j: finales[j][1]["area"])
+                for j in vecinos:
+                    intentos += 1
+                    union = np.r_[ck, finales[j][0]]
+                    r_u = resolver(union, lado)
+                    if r_u["ok"] and len(r_u["patrones"]) <= max(len(finales[k][1].get("patrones", [])),
+                                                                 len(finales[j][1].get("patrones", []))):
+                        if progreso:
+                            progreso(f"{nombre} {etq}: unidos dos trozos en uno de {r_u['area']:.0f} mm²")
+                        finales = [f for i_, f in enumerate(finales) if i_ not in (k, j)] + [(union, r_u)]
+                        cambiado = True
+                        break
+                if cambiado:
+                    break
+        finales.sort(key=lambda f: -f[1]["area"])
+        for k_pat, (caras, res) in enumerate(finales, 1):
             nom = f"{nombre}-{etq}{k_pat}" if etq else f"{nombre}-{k_pat}"
-            for o, X in ((variantes or {None: d.X}).items()):
-                cc = contorno_suave(_contorno_caras(X, sub.F, np.arange(sub.nf)))
-                cn = contorno_suave(_contorno_caras(X, sub.F, np.nonzero(neto_sub)[0]))
+            patrones = res.get("patrones") or []
+            if not res["ok"]:
+                if progreso:
+                    progreso(f"{nombre} {etq}: {res['area']:.0f} mm² SIN SOLUCIÓN: {'; '.join(res['motivos'])}")
+                # se deja constancia con el desarrollo, marcado no fabricable (rojo)
+                patrones = [res["respaldo"]] if "respaldo" in res else []
+            for suf, X, malla, neto_sub, inf in patrones:
+                X = np.asarray(X, float)
+                X = X - X.min(0)
+                cc = contorno_suave(_contorno_caras(X, malla.F, np.arange(malla.nf)), sigma=0.8)
+                cn = contorno_suave(_contorno_caras(X, malla.F, np.nonzero(neto_sub)[0]), sigma=0.8)
                 c0 = cn.mean(0)
                 ejeplano = np.array([c0 - [0.4 * np.ptp(cn[:, 0]), 0], c0 + [0.4 * np.ptp(cn[:, 0]), 0]])
-                p = Patron(nom if o is None else f"{nom}-{o:g}°", nombre, etq, 0.0, extension, cc, cn,
-                           ejeplano, d, dict(inf, caras_netas=caras, **({} if o is None else {"orientacion": o})))
-                out.append(p)
+                dd = DesarrolloLibre(malla, X, neto_sub, inf.get("residuo_max_mm", 0.0), 0.0)
+                out.append(Patron(nom + suf, nombre, etq, 0.0, res["extension"], cc, cn, ejeplano, dd,
+                                  dict(inf, area_3d_mm2=res["area"])))
     return out
 
 

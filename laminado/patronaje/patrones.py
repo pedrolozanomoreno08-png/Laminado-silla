@@ -29,9 +29,9 @@ class OpcionesPatronaje:
     solape: float = 10.0                 # mm de solape entre trozos consecutivos del mismo tubo
     margen_particion: float = 10.0       # mm de vuelta sobre la otra mitad del molde
     orientaciones: tuple = (0.0, 45.0)   # orientaciones del tejido que deben ser fabricables
-    cizalla_max: float = 25.0            # grados (aviso del material)
+    cizalla_max: float = 35.0            # grados (límite del material: por encima, «rojo»)
     tolerancia_forma: float = 1.0        # mm: diferencia máx. patrón por secciones / simulación
-    longitud_min: float = 25.0           # mm: trozo más corto admisible (por cizalla)
+    longitud_min: float = 15.0           # mm: trozo más corto admisible (por cizalla)
     longitud_min_forma: float = 80.0     # mm: por debajo, si sólo falla la forma, no se corta más:
     #                                      patrón exacto para cada orientación (menos piezas)
     paso_eje: float = 4.0                # mm entre secciones al seguir el eje
