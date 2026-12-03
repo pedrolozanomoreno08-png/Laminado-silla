@@ -31,7 +31,9 @@ class OpcionesPatronaje:
     orientaciones: tuple = (0.0, 45.0)   # orientaciones del tejido que deben ser fabricables
     cizalla_max: float = 25.0            # grados (aviso del material)
     tolerancia_forma: float = 1.0        # mm: diferencia máx. patrón por secciones / simulación
-    longitud_min: float = 25.0           # mm: trozo más corto admisible
+    longitud_min: float = 25.0           # mm: trozo más corto admisible (por cizalla)
+    longitud_min_forma: float = 80.0     # mm: por debajo, si sólo falla la forma, no se corta más:
+    #                                      patrón exacto para cada orientación (menos piezas)
     paso_eje: float = 4.0                # mm entre secciones al seguir el eje
     h_simulacion: float = 2.5            # mm: celda de la red del tejido en la comprobación
 
@@ -263,7 +265,8 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
                 progreso(f"{zona} {etiqueta}: {sa:.0f}–{sb:.0f} mm "
                          f"{'OK' if inf['fabricable'] else '; '.join(inf['motivos'])}")
             largo = sb - sa
-            if not inf["fabricable"] and largo >= 2 * op.longitud_min:
+            minimo = op.longitud_min_forma if inf.get("solo_forma") else op.longitud_min
+            if not inf["fabricable"] and largo >= 2 * minimo:
                 ff = inf.get("_filas_fallo")
                 masa = inf.get("_masa_filas")
                 if inf["solo_forma"] and masa is not None and masa.sum() > 0:
@@ -276,7 +279,7 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
                 else:                              # fallo localizado: se corta en él
                     sc = float(np.median(d.s[ff]))
                 # cortar lejos del fallo si está en un extremo: el trozo malo queda corto
-                sc = float(np.clip(sc, sa + op.longitud_min, sb - op.longitud_min))
+                sc = float(np.clip(sc, sa + minimo, sb - minimo))
                 pendientes[:0] = [(sa, sc, r0, r1), (sc, sb, r0, r1)]
                 continue
             inf.pop("_filas_fallo", None)
