@@ -114,6 +114,28 @@ def lados_suavizados(M: TriMesh, a, G=None, pasadas: int = 4) -> np.ndarray:
     return lado
 
 
+def bordes_de_recorte(M: TriMesh, G=None, ancho: float = 6.0, radio_min: float = 4.0) -> np.ndarray:
+    """Redondeos de los bordes libres de la pieza (bocas de pipa, pedalier, sillín…): caras a menos
+    de ``ancho`` mm del borde con radio de curvatura menor que ``radio_min``. Ahí el laminado llega
+    hasta el borde y se recorta o mecaniza; no piden patrón propio."""
+    G = G if G is not None else _grafo_caras(M)
+    ef = M.edge_faces
+    ok = ef[:, 1] >= 0
+    a, b = ef[ok, 0], ef[ok, 1]
+    N, C = M.face_normals, M.face_centroids
+    ang = np.arccos(np.clip((N[a] * N[b]).sum(1), -1, 1))
+    k = ang / np.maximum(np.linalg.norm(C[a] - C[b], axis=1), 1e-9)
+    kf = np.zeros(M.nf)
+    np.maximum.at(kf, a, k)
+    np.maximum.at(kf, b, k)
+    borde = np.zeros(M.nf, bool)
+    borde[ef[~ok, 0]] = True
+    if not borde.any():
+        return np.zeros(M.nf, bool)
+    d = _distancia_desde(G, borde, ancho + 1.0)
+    return (d <= ancho) & (kf > 1.0 / radio_min)
+
+
 def _grafo_caras(m: TriMesh):
     ef = m.edge_faces
     ok = (ef[:, 1] >= 0)
@@ -215,8 +237,84 @@ def _dividir(caras, lado_a, G, Af, a_min):
     return grandes
 
 
+def _referencia(m3: TriMesh, neto):
+    """Semilla (centro de la zona neta) y dirección principal (0°) de un trozo libre."""
+    C = m3.face_centroids
+    A = m3.face_areas
+    cn = (C[neto] * A[neto, None]).sum(0) / A[neto].sum()
+    f0 = np.nonzero(neto)[0][np.argmin(np.linalg.norm(C[neto] - cn, axis=1))]
+    n = m3.face_normals[f0]
+    P = C[neto] - cn
+    w, U = np.linalg.eigh((P * A[neto, None]).T @ P)
+    t = U[:, -1] - (U[:, -1] @ n) * n
+    t /= np.linalg.norm(t)
+    return C[f0], t, np.cross(n, t)
+
+
+def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_darts: int = 3):
+    """Cortes en V (darts) en un trozo libre que no cabe en la cizalla admisible.
+
+    Cada dart va del borde del trozo (vértice de borde más cercano sobre la superficie) hasta la
+    cara de mayor deformación del desarrollo; se simula el tejido con los darts abiertos (red
+    continua + relajación por energía, como en las capas). Se añaden darts mientras mejore.
+    Devuelve {orientación: ResultadoDrapeado} si con ellos todo el trozo neto es fabricable, o None."""
+    from scipy.sparse.csgraph import dijkstra as dj
+
+    from ..drapeado.red import Dart
+    from ..drapeado.simular import OpcionesDrapeado, simular_capa
+    from ..geom.geodesia import camino_vertices
+    semilla, t, b = _referencia(m3, neto)
+    borde = np.nonzero(m3.boundary_vertices_mask)[0]
+    if len(borde) == 0:
+        return None
+    darts, mejor, peor_prev = [], None, np.inf
+    masa = np.where(neto, masa, 0.0)
+    for k in range(max_darts):
+        f = int(np.argmax(masa))
+        if masa[f] <= 0:
+            break
+        v = int(m3.F[f, 0])
+        dist = dj(m3.adyacencia, indices=v)
+        bv = int(borde[np.argmin(dist[borde])])
+        try:
+            cam = camino_vertices(m3, bv, v)
+        except ValueError:
+            break
+        if len(cam) < 3:
+            break
+        darts.append(Dart(m3.V[cam].copy(), f"V{k + 1}", True))
+        res, peor = {}, 0.0
+        for ang in op.orientaciones:
+            a = np.radians(ang)
+            try:
+                r = simular_capa(m3, molde, semilla, np.cos(a) * t + np.sin(a) * b,
+                                 OpcionesDrapeado(estrategia="geodesica", h=op.h_simulacion,
+                                                  relajar_darts=True), darts=darts)
+            except Exception:                                  # noqa: BLE001
+                return mejor
+            if r.malla.nf != m3.nf:
+                return mejor
+            g = np.abs(r.cizalla())
+            cub = r.cara_cubierta()
+            sel = cub & neto
+            gmax = float(np.nanmax(g[sel])) if sel.any() else 90.0
+            if 100 * m3.face_areas[sel].sum() / m3.face_areas[neto].sum() < 95:
+                gmax = 90.0
+            res[ang] = r
+            peor = max(peor, gmax)
+            # la deformación que queda guía el siguiente dart
+            masa = np.where(neto & cub, np.nan_to_num(g, nan=90.0) * m3.face_areas, 0.0)
+        if peor >= peor_prev - 0.5:
+            break                                  # el dart no mejora: se deja de añadir
+        peor_prev = peor
+        if peor <= op.cizalla_max:
+            mejor = (res, len(darts), peor)
+            break
+    return mejor
+
+
 def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, apertura,
-                    molde=None, progreso=None, G=None) -> list[Patron]:
+                    molde=None, progreso=None, G=None, recorte=None) -> list[Patron]:
     """Patrones que cubren las caras ``region`` (máscara sobre el molde ``M``)."""
     from ..geom.consulta import Consultor
     molde = molde if molde is not None else Consultor(M)
@@ -266,6 +364,8 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
             ext = neto | ((dist <= op.solape / 2) & ((lado_cara == lado) | (not op.particion)))
             if op.particion:
                 ext |= (dist <= op.margen_particion) & (lado_cara != lado)
+            if recorte is not None:
+                ext |= recorte & (dist <= 8.0)          # hasta el borde de la pieza (se recorta)
             # sólo la parte de la ampliación conectada a la zona neta
             ie = np.nonzero(ext)[0]
             nc, lc = connected_components(G[ie][:, ie], directed=False)
@@ -290,6 +390,30 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                          f"{'OK' if inf['fabricable'] else '; '.join(inf['motivos'])}")
             minimo = op.longitud_min_forma if inf.get("solo_forma") else op.longitud_min
             partes = None
+            if not inf["fabricable"] and not inf.get("solo_forma") and np.isfinite(d.X).all():
+                # antes de trocear: cortes en V (como en taller) en la zona más deformada
+                con_darts = probar_darts(sub, neto_sub, op, molde, inf["_masa_caras"])
+                if con_darts is not None:
+                    res_d, n_d, peor = con_darts
+                    k_pat += 1
+                    nom = f"{nombre}-{etq}{k_pat}" if etq else f"{nombre}-{k_pat}"
+                    if progreso:
+                        progreso(f"{nombre} {etq}: {Af[caras].sum():.0f} mm² OK con {n_d} dart(s), "
+                                 f"cizalla {peor:.1f}°")
+                    for o, r in res_d.items():
+                        X = r.uv - r.uv.min(0)
+                        cc = contorno_suave(_contorno_caras(X, r.malla.F, np.arange(r.malla.nf)), sigma=0.6)
+                        cn = contorno_suave(_contorno_caras(X, r.malla.F, np.nonzero(neto_sub)[0]), sigma=0.6)
+                        c0 = cn.mean(0)
+                        ejeplano = np.array([c0 - [0.4 * np.ptp(cn[:, 0]), 0], c0 + [0.4 * np.ptp(cn[:, 0]), 0]])
+                        inf_d = {k: v for k, v in inf.items() if not k.startswith("_")}
+                        inf_d.update(fabricable=True, motivos=[f"{n_d} corte(s) en V (dart); patrón de "
+                                                               f"la simulación a {o:g}°"],
+                                     cizalla_max=peor, darts=n_d, orientacion=o, caras_netas=caras)
+                        dd = DesarrolloLibre(r.malla, X, neto_sub, d.residuo_max, d.residuo_rms)
+                        out.append(Patron(f"{nom}-{o:g}°" if len(res_d) > 1 else nom, nombre, etq, 0.0,
+                                          extension, cc, cn, ejeplano, dd, inf_d))
+                    continue
             if not inf["fabricable"] and extension >= 2 * minimo:
                 masa = inf["_masa_caras"][neto_sub]
                 if masa.sum() > 0:
@@ -408,15 +532,19 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
             comp = idx[lab == k]
             if np.all(dist[comp] <= op.solape / 2):
                 resto[comp] = False
+    recorte = bordes_de_recorte(M, G)
+    resto &= ~recorte
+    if progreso and recorte.any():
+        progreso(f"Bordes de recorte (redondeo de bocas, sin patrón propio): {M.face_areas[recorte].sum():.0f} mm²")
     nombres = dict(zonas_libres or {})
     molde = Consultor(M)
     asignado = np.zeros(M.nf, bool)
     for nombre, caras in nombres.items():
         reg = resto & caras & ~asignado
         if reg.any():
-            todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G)
+            todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte)
             asignado |= reg
     reg = resto & ~asignado
     if reg.any():
-        todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G)
+        todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G, recorte)
     return todos
