@@ -68,6 +68,11 @@ def _alinear(A, B):
     """Mejor colocación rígida de los puntos 2D B sobre A (Kabsch; se admite el reflejo, que sólo
     depende del convenio de cara de la simulación). Devuelve (distancia máxima, función que
     transforma puntos de B al marco de A)."""
+    ok = np.isfinite(A).all(1) & np.isfinite(B).all(1)
+    if ok.sum() < 3:
+        return np.inf, None
+    if not ok.all():
+        A, B = A[ok], B[ok]
     ca, cb = A.mean(0), B.mean(0)
     mejor = None
     for refl in (1.0, -1.0):

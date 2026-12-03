@@ -208,10 +208,20 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
             ext = neto | ((dist <= op.solape / 2) & ((lado_cara == lado) | (not op.particion)))
             if op.particion:
                 ext |= (dist <= op.margen_particion) & (lado_cara != lado)
+            # sólo la parte de la ampliación conectada a la zona neta
+            ie = np.nonzero(ext)[0]
+            nc, lc = connected_components(G[ie][:, ie], directed=False)
+            buenas = np.unique(lc[neto[ie]])
+            ext[:] = False
+            ext[ie[np.isin(lc, buenas)]] = True
             sub, _, caras_sub = M.submalla(ext)
             neto_sub = neto[caras_sub]
             d = desarrollar_libre(sub, neto_sub)
-            inf = evaluar_libre(d, op, molde)
+            if not np.isfinite(d.X).all():
+                inf = {"fabricable": False, "solo_forma": False, "motivos": ["desarrollo no válido"],
+                       "_masa_caras": sub.face_areas.copy()}
+            else:
+                inf = evaluar_libre(d, op, molde)
             P = C[caras] - C[caras].mean(0)
             w, U = np.linalg.eigh((P * Af[caras, None]).T @ P)
             eje = U[:, -1]
@@ -238,6 +248,11 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                     nn, ll = connected_components(G[parte][:, parte], directed=False)
                     for kk in range(nn):
                         pendientes.insert(0, parte[ll == kk])
+                continue
+            if not np.isfinite(d.X).all():
+                if progreso:
+                    progreso(f"{nombre} {etq}: zona de {Af[caras].sum():.0f} mm² sin desarrollo válido "
+                             "(revisar la malla)")
                 continue
             uvs = {o: inf.pop(f"_uv_{o:g}", None) for o in op.orientaciones}
             inf.pop("_masa_caras", None)
