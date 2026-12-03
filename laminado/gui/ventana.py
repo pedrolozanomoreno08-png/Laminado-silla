@@ -1137,4 +1137,10 @@ GUIA = """1. Archivo › Importar molde: elige tu proyecto de Ansys (.wbpz) o el
 6. Darts: «Añadir dart» y clic derecho desde el borde hacia dentro (Intro para terminar), o activa
    «Darts automáticos». Empalmes: automáticos por ancho de rollo o «Añadir empalme» (clic derecho).
 7. Core sample: botón de la barra + clic derecho → capas, ángulos reales y propiedades CLT.
-8. Salidas › Todas las salidas: DXF de corte, anidado, láser, ply book PDF, Excel y tablas para Ansys ACP."""
+8. Salidas › Todas las salidas: DXF de corte, anidado, láser, ply book PDF, Excel y tablas para Ansys ACP.
+9. Patrones › Patrones de corte por secciones (Ctrl+P): sólo patrones, sin capas. Elige las zonas
+   tubulares (Named Selections) y la carpeta de salida. Cada tubo: eje, una sección perpendicular cada
+   2 mm partida por la línea de partición del molde, desarrollo en plano que conserva la longitud real
+   de cada sección; las uniones se desarrollan conservando la longitud de cada arista. Cada patrón se
+   comprueba simulando el tejido a 0° y 45° y, si no cumple, se corta con un corte recto y se repite.
+   Salen un DXF por patrón (1:1), un PDF con la situación de cada uno y una tabla de precisión."""

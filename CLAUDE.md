@@ -27,7 +27,7 @@ ansys-mapdl-reader (opcional, .rst), pytest, pyinstaller.
   core sample, espesores, proyecto .lam.
 - `salidas/` DXF, anidado (ráster + FFT), láser, ply book PDF, Excel, tablas ACP, `todo.py`.
 - `gui/` ventana Qt + VTK con picado por clic derecho; `python -m laminado --demo`.
-- 30 pruebas pytest (incluye archivos Ansys reales, CLT de libro, empalmes); CI en GitHub compila
+- 34 pruebas pytest (incluye archivos Ansys reales, CLT de libro, empalmes); CI en GitHub compila
   el .exe de Windows (artefacto LaminadoStudio-windows).
 - `verificacion/`: esfera analítica, invariancias, archivos Ansys reales, class40, salidas,
   recorrido completo de la interfaz (`recorrido_gui.py`) y regresión de ejemplos
@@ -48,6 +48,15 @@ ansys-mapdl-reader (opcional, .rst), pytest, pyinstaller.
   límite; todas las capas con patrón de corte; ~2 h de cálculo por secuencia).
 - Pieza que la red no alcanza / energía plegada: arranque desde aplanado conformal (LSCM) orientado
   con la dirección de la capa (antes el patrón plano de algunos parches pequeños era un punto).
+- `patronaje/` (dic 2026): **patrones de corte por secciones**, sin capas (menú Patrones, Ctrl+P).
+  `secciones.py` corte plano–triángulo exacto y eje del tubo (punto fijo: centroide de la sección
+  perpendicular sobre el eje; llega al borde por bisección). `desarrollo.py` medias secciones (línea de
+  partición = extremos en t×a, suavizada), rejilla a igual arco y desarrollo por mínimos cuadrados de
+  longitudes (arco exacto a lo ancho, cuerda corregida por curvatura en el resto). `patrones.py` valida
+  cada trozo (error de sección, cizalla y diferencia de forma con el tejido simulado a 0°/45° sobre el
+  tubo entero) y corta por la mediana de la deformación; variantes por orientación si sólo falla la forma.
+  `libres.py` uniones/resto (desarrollo por aristas, corte por planos, contorno suavizado) y
+  `patronar_molde`. `salidas.py` DXF, Excel/CSV de precisión y PDF. Cono: arco a 0,05 mm del analítico.
 - Piezas grandes y planas: red limitada a ~200 000 nodos donde la curvatura lo permite (en class40
   la cizalla pico local baja de 27° a 20°; el área sobre aviso sigue en ~0 %).
 
