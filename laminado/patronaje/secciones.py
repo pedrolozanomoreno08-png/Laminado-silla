@@ -130,6 +130,27 @@ def seccion_mas_cercana(secciones: list[Seccion], punto) -> Seccion | None:
     return min(cerr, key=lambda s: np.linalg.norm(s.centroide - p))
 
 
+def es_estrellada(sec: Seccion, normal, tol_grados: float = 2.0) -> bool:
+    """¿La sección es «estrellada» respecto a su centroide (cada rayo desde el centro la corta una
+    sola vez)? Es lo que distingue la sección de un tubo de la de dos tubos fundidos en una unión:
+    el ángulo polar de los puntos alrededor del centro avanza siempre en el mismo sentido."""
+    n = np.asarray(normal, float)
+    n = n / np.linalg.norm(n)
+    c = sec.centroide
+    a = np.cross(n, [1.0, 0, 0])
+    if np.linalg.norm(a) < 0.1:
+        a = np.cross(n, [0, 1.0, 0])
+    a /= np.linalg.norm(a)
+    b = np.cross(n, a)
+    Q = sec.P - c
+    ang = np.unwrap(np.arctan2(Q @ b, Q @ a))
+    d = np.diff(np.r_[ang, ang[0] + np.sign(ang[-1] - ang[0]) * 2 * np.pi])
+    sentido = np.sign(d.sum())
+    if sentido == 0 or abs(abs(d.sum()) - 2 * np.pi) > 0.1:
+        return False                      # el centro no queda dentro de la sección
+    return bool((sentido * d >= -np.radians(tol_grados)).all())
+
+
 @dataclass
 class Eje:
     """Eje de un tubo: curva suave c(s) parametrizada por longitud de arco [0, L]."""
@@ -163,7 +184,7 @@ def _ajustar(centros: np.ndarray, tol: float):
 
 
 def seguir_eje(m: TriMesh, paso: float = 4.0, tol: float = 0.01, max_iter: int = 15,
-               salto_perimetro: float = 0.35, semilla=None, direccion=None) -> Eje:
+               salto_perimetro: float = 0.15, semilla=None, direccion=None) -> Eje:
     """Eje del tubo formado por la malla ``m`` (una zona tubular).
 
     1. Arranque: centro y dirección principal de los vértices (o ``semilla``/``direccion``).
@@ -175,24 +196,34 @@ def seguir_eje(m: TriMesh, paso: float = 4.0, tol: float = 0.01, max_iter: int =
     3. Punto fijo: curva suave por los centroides, nuevas secciones perpendiculares a ella,
        nuevos centroides…, hasta que el eje se mueve menos de ``tol`` mm."""
     V = m.V
-    c0 = V.mean(0) if semilla is None else np.asarray(semilla, float)
     if direccion is None:
         w, U = np.linalg.eigh(np.cov((V - V.mean(0)).T))
         t0 = U[:, -1]
     else:
         t0 = np.asarray(direccion, float) / np.linalg.norm(direccion)
-    ext = float(np.ptp((V - c0) @ t0))
-    radio = None
-    s0 = seccion_mas_cercana(cortar_plano(m, c0, t0), c0)
+    base = V.mean(0) if semilla is None else np.asarray(semilla, float)
+    proy = (V - base) @ t0
+    ext = float(np.ptp(proy))
+    # semilla: el primer punto (desde el centro hacia fuera) con una sección de tubo limpia
+    candidatos = [base] if semilla is not None else []
+    for q in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88):
+        candidatos.append(base + np.quantile(proy, q) * t0)
+    s0 = None
+    for cand in candidatos:
+        sec = seccion_mas_cercana(cortar_plano(m, cand, t0), cand)
+        if sec is not None and es_estrellada(sec, t0):
+            s0, c0 = sec, cand
+            break
     if s0 is None:
-        raise ValueError("La zona no tiene una sección cerrada en su centro: no es un tubo")
+        raise ValueError("La zona no tiene ninguna sección de tubo limpia (cerrada y sin uniones): "
+                         "no es un tubo")
     radio = max(np.linalg.norm(s0.P - s0.centroide, axis=1).max() * 3.0, 4 * paso)
     c0 = s0.centroide
 
     def valida(c, t, per, dl):
         p = c + dl * t
         sec = seccion_mas_cercana(cortar_plano(m, p, t, radio), p)
-        if sec is None or abs(sec.longitud - per) > salto_perimetro * per:
+        if sec is None or abs(sec.longitud - per) > salto_perimetro * per or not es_estrellada(sec, t):
             return None
         if np.linalg.norm(sec.centroide - p) > 0.5 * dl + 0.3 * np.sqrt(sec.longitud):
             return None
@@ -238,7 +269,7 @@ def seguir_eje(m: TriMesh, paso: float = 4.0, tol: float = 0.01, max_iter: int =
         for s in ss:
             p, t = eje.punto(s), eje.tangente(s)
             sec = seccion_mas_cercana(cortar_plano(m, p, t, radio), p)
-            if sec is None:
+            if sec is None or not es_estrellada(sec, t):
                 continue
             nuevos.append(sec.centroide)
             sv.append(s)

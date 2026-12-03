@@ -16,7 +16,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 
 from ..geom.malla import TriMesh
 from .desarrollo import aplanar_por_longitudes, longitud_sobre_superficie
-from .patrones import OpcionesPatronaje, Patron, _alinear, patrones_tubo
+from .patrones import OpcionesPatronaje, Patron, _alinear, patrones_zona_tubular
 
 
 @dataclass
@@ -319,7 +319,7 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     for nombre, caras in zonas_tubo.items():
         sub, _, _ = M.submalla(caras)
         try:
-            todos += patrones_tubo(sub, nombre, op, apertura=a, progreso=progreso)
+            todos += patrones_zona_tubular(sub, nombre, op, a, progreso=progreso)
         except ValueError as e:
             if progreso:
                 progreso(f"{nombre}: no se trata como tubo ({e}); patrón libre")

@@ -198,8 +198,12 @@ def evaluar_trozo(d: Desarrollo, i0: int, i1: int, eje: Eje, op: OpcionesPatrona
 
 
 def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None = None,
-                  apertura=None, progreso=None) -> list[Patron]:
-    """Patrones de una zona tubular ``m`` (submalla de la zona)."""
+                  apertura=None, progreso=None, primer_numero: int = 1) -> list[Patron]:
+    """Patrones de un tramo tubular de la zona ``m`` (submalla de la zona).
+
+    Sólo se patrona donde las secciones son de tubo limpio (cerradas, estrelladas y con perímetro
+    continuo); si en medio hay una unión, salen tramos separados y la unión queda para los
+    patrones libres."""
     if eje is None:
         eje = seguir_eje(m, paso=op.paso_eje)
     a = np.asarray(apertura if apertura is not None else op.apertura, float)
@@ -221,13 +225,31 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
         n_puntos = max(9, int(np.ceil(ancho / op.paso_ancho)) + 1)
         filas = medias_secciones(m, eje, ss, a, lado, n_puntos, op.margen_particion, radio,
                                  op.particion)
+        # continuidad del perímetro: una sección que se aparta de sus vecinas (otra parte de la
+        # pieza que entra en el plano de corte) no es del tubo
+        per = np.array([f.seccion_total for f in filas])
+        from scipy.ndimage import median_filter
+        ref = median_filter(per, size=9, mode="nearest")
+        buenas = np.abs(per - ref) <= 0.08 * ref
+        filas = [f for f, b in zip(filas, buenas) if b]
+        if len(filas) < 2:
+            continue
         S = np.array([f.s for f in filas])
-        pendientes = [(S[0], S[-1])]
+        # tramos de estaciones consecutivas (un hueco = unión o sección no válida) y con la rejilla
+        # continua: entre dos secciones vecinas ningún punto de la media sección puede saltar más
+        # de 3 veces la separación (si salta, la línea de partición ha cambiado de lóbulo)
+        salto = np.array([np.linalg.norm(filas[i + 1].P - filas[i].P, axis=1).max()
+                          for i in range(len(filas) - 1)])
+        cortes = np.nonzero((np.diff(S) > 1.6 * op.paso_secciones)
+                            | (salto > 3.0 * op.paso_secciones + 0.5))[0]
+        tramos = np.split(np.arange(len(S)), cortes + 1)
+        pendientes = [(S[t[0]], S[t[-1]], t[0], t[-1]) for t in tramos
+                      if S[t[-1]] - S[t[0]] >= op.longitud_min]
         trozos = []
         while pendientes:
-            sa, sb = pendientes.pop(0)
-            ia = int(np.searchsorted(S, sa - op.solape / 2 - 1e-9))
-            ib = int(np.searchsorted(S, sb + op.solape / 2 + 1e-9, side="right") - 1)
+            sa, sb, r0, r1 = pendientes.pop(0)
+            ia = max(r0, int(np.searchsorted(S, sa - op.solape / 2 - 1e-9)))
+            ib = min(r1, int(np.searchsorted(S, sb + op.solape / 2 + 1e-9, side="right") - 1))
             i0 = int(np.searchsorted(S, sa - 1e-9)) - ia
             i1 = int(np.searchsorted(S, sb + 1e-9, side="right") - 1) - ia
             d = desarrollar(filas[ia:ib + 1])
@@ -250,7 +272,7 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
                     sc = float(np.median(d.s[ff]))
                 # cortar lejos del fallo si está en un extremo: el trozo malo queda corto
                 sc = float(np.clip(sc, sa + op.longitud_min, sb - op.longitud_min))
-                pendientes[:0] = [(sa, sc), (sc, sb)]
+                pendientes[:0] = [(sa, sc, r0, r1), (sc, sb, r0, r1)]
                 continue
             inf.pop("_filas_fallo", None)
             inf.pop("_masa_filas", None)
@@ -263,13 +285,16 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
                 inf["motivos"] = [f"patrón distinto para cada orientación "
                                   f"({', '.join(f'{o:g}°' for o in op.orientaciones)})"]
             elif not inf["fabricable"]:
-                inf["motivos"].append(f"trozo de {largo:.0f} mm: no se puede dividir más "
-                                      f"(mínimo {op.longitud_min:g} mm)")
+                # el tubo deja de ser desarrollable (se funde con otro): terreno de la unión; este
+                # trozo no se patrona como tubo y lo cubren los patrones libres de la unión
+                if progreso:
+                    progreso(f"{zona} {etiqueta}: {sa:.0f}–{sb:.0f} mm pasa a los patrones de unión")
+                continue
             for ori in op.orientaciones:
                 inf.pop(f"_uv_{ori:g}", None)
             trozos.append((sa, sb, d, i0, i1, inf))
         trozos.sort(key=lambda x: x[0])
-        for k, (sa, sb, d, i0, i1, inf) in enumerate(trozos, 1):
+        for k, (sa, sb, d, i0, i1, inf) in enumerate(trozos, primer_numero):
             nombre = f"{zona}-{etiqueta}{k}" if etiqueta else f"{zona}-{k}"
             var = inf.pop("variantes", None)
             if var:
@@ -280,4 +305,35 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
             else:
                 out.append(Patron(nombre, zona, etiqueta, sa, sb, _contorno(d.X), _neto(d, i0, i1),
                                   _cresta(d, i0, i1), d, inf))
+    return out
+
+
+def patrones_zona_tubular(m: TriMesh, zona: str, op: OpcionesPatronaje, apertura, progreso=None,
+                          max_tramos: int = 4) -> list[Patron]:
+    """Todos los tramos tubulares de una zona: se sigue un eje, se patrona, y en lo que queda sin
+    cubrir (p. ej. el tubo de sillín por encima de la unión con los tirantes) se busca otro."""
+    from .libres import cobertura_tubos
+    out = []
+    resto = np.ones(m.nf, bool)
+    for _ in range(max_tramos):
+        sub, _, _ = m.submalla(resto)
+        if sub.nf < 50:
+            break
+        try:
+            eje = seguir_eje(sub, paso=op.paso_eje)
+        except ValueError:
+            break
+        primero = 1 + max([0] + [int(p.nombre.split("-")[-1].lstrip("ID").split("-")[0] or 0)
+                                 for p in out if p.nombre.split("-")[-1].lstrip("ID").isdigit()])
+        nuevos = patrones_tubo(sub, zona, op, eje=eje, apertura=apertura, progreso=progreso,
+                               primer_numero=primero)
+        if not nuevos:
+            break
+        out += nuevos
+        nuevo_resto = ~cobertura_tubos(m, out)
+        if nuevo_resto.sum() >= 0.97 * resto.sum() or m.face_areas[nuevo_resto].sum() < 0.1 * m.area:
+            break
+        resto = nuevo_resto
+    if not out:
+        raise ValueError("ningún tramo de tubo limpio")
     return out

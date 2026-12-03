@@ -22,7 +22,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..geom.malla import TriMesh
-from .secciones import Eje, cortar_plano, seccion_mas_cercana
+from .secciones import Eje, cortar_plano, es_estrellada, seccion_mas_cercana
 
 
 @dataclass
@@ -101,8 +101,8 @@ def medias_secciones(m: TriMesh, eje: Eje, estaciones, apertura, lado: int, n_pu
     for s in estaciones:
         c, t = eje.punto(s), eje.tangente(s)
         sec = seccion_mas_cercana(cortar_plano(m, c, t, radio), c)
-        if sec is None:
-            continue
+        if sec is None or not es_estrellada(sec, t):
+            continue                      # sin sección de tubo limpia: queda un hueco entre tramos
         ap = a - (a @ t) * t
         if np.linalg.norm(ap) < 1e-6:
             raise ValueError("La apertura del molde es paralela al eje: no hay línea de partición")
