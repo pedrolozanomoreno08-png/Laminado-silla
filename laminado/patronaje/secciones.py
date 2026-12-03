@@ -189,17 +189,35 @@ def seguir_eje(m: TriMesh, paso: float = 4.0, tol: float = 0.01, max_iter: int =
     radio = max(np.linalg.norm(s0.P - s0.centroide, axis=1).max() * 3.0, 4 * paso)
     c0 = s0.centroide
 
+    def valida(c, t, per, dl):
+        p = c + dl * t
+        sec = seccion_mas_cercana(cortar_plano(m, p, t, radio), p)
+        if sec is None or abs(sec.longitud - per) > salto_perimetro * per:
+            return None
+        if np.linalg.norm(sec.centroide - p) > 0.5 * dl + 0.3 * np.sqrt(sec.longitud):
+            return None
+        return sec
+
     def marchar(sentido):
         cs, ps = [], []
         c, t, per = c0.copy(), t0 * sentido, s0.longitud
         for _ in range(int(2 * ext / paso) + 10):
-            p = c + paso * t
-            sec = seccion_mas_cercana(cortar_plano(m, p, t, radio), p)
-            if sec is None or abs(sec.longitud - per) > salto_perimetro * per:
+            sec = valida(c, t, per, paso)
+            if sec is None:
+                # última sección limpia antes del borde o de la unión (bisección a 0,1 mm)
+                lo, hi, mejor = 0.0, paso, None
+                while hi - lo > 0.1:
+                    mid = 0.5 * (lo + hi)
+                    sm = valida(c, t, per, mid)
+                    if sm is None:
+                        hi = mid
+                    else:
+                        lo, mejor = mid, sm
+                if mejor is not None and lo > 0.05 * paso:
+                    cs.append(mejor.centroide)
+                    ps.append(mejor.longitud)
                 break
             cn = sec.centroide
-            if np.linalg.norm(cn - p) > 0.5 * paso + 0.3 * np.sqrt(sec.longitud):
-                break
             tn = cn - c
             t = tn / np.linalg.norm(tn)
             c, per = cn, sec.longitud
@@ -215,7 +233,7 @@ def seguir_eje(m: TriMesh, paso: float = 4.0, tol: float = 0.01, max_iter: int =
     tck, L = _ajustar(centros, tol)
     for _ in range(max_iter):
         eje = Eje(tck, L, np.zeros(0), np.zeros(0))
-        ss = np.arange(0.0, L + 1e-9, paso)
+        ss = np.r_[np.arange(0.0, L, paso), L]
         nuevos, sv, pv = [], [], []
         for s in ss:
             p, t = eje.punto(s), eje.tangente(s)

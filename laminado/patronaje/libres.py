@@ -327,10 +327,16 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     cubierto = cobertura_tubos(M, todos)
     G = _grafo_caras(M)
     resto = ~cubierto
-    # tiras finas a lo largo de los bordes de los tubos (por debajo de la tolerancia de cobertura)
-    # las cubren los solapes de los propios tubos
-    dist = _distancia_desde(G, cubierto, 3.0)
-    resto &= ~(dist <= 2.0)
+    # restos que quedan enteros a menos de medio solape de un tubo (tiras junto a los bordes, anillos
+    # entre la última sección y el borde de la pieza): ya los cubre el corte del propio tubo
+    if cubierto.any() and resto.any():
+        dist = _distancia_desde(G, cubierto, op.solape / 2 + 1.0)
+        idx = np.nonzero(resto)[0]
+        n, lab = connected_components(G[idx][:, idx], directed=False)
+        for k in range(n):
+            comp = idx[lab == k]
+            if np.all(dist[comp] <= op.solape / 2):
+                resto[comp] = False
     nombres = dict(zonas_libres or {})
     molde = Consultor(M)
     asignado = np.zeros(M.nf, bool)
