@@ -359,7 +359,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     lim = max(op.margen_particion, op.solape / 2)
     dg = _distancia_desde(G, grandes, lim + 1.0) if grandes.any() else np.full(M.nf, np.inf)
 
-    def resolver(caras, lado):
+    def resolver(caras, lado, permitir_darts=True):
         """Intenta cubrir las caras con un patrón fabricable. Devuelve un dict con 'ok' y, si se
         consigue, 'patrones' = [(sufijo, X (nv,2), malla, neto_sub, inf)]."""
         neto = np.zeros(M.nf, bool)
@@ -401,7 +401,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                  dict(base_inf, fabricable=True, orientacion=o,
                       motivos=["patrón distinto para cada orientación"])) for o, X in uvs.items()])
             return res
-        con_darts = probar_darts(sub, neto_sub, op, molde, masa_sub)
+        con_darts = probar_darts(sub, neto_sub, op, molde, masa_sub) if permitir_darts else None
         if con_darts is not None:
             res_d, n_d, peor = con_darts
             pats = []
@@ -453,17 +453,22 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         # optimización: unir trozos vecinos mientras el resultado siga siendo fabricable
         cambiado = True
         intentos = 0
-        while cambiado and intentos < 4 * len(finales) + 4:
+        probados = set()
+        while cambiado and intentos < 2 * len(finales) + 2:
             cambiado = False
             orden = sorted(range(len(finales)), key=lambda k: finales[k][1]["area"])
             for k in orden:
                 ck = finales[k][0]
                 vecinos = [j for j in range(len(finales)) if j != k and G[ck][:, finales[j][0]].nnz > 0]
                 vecinos.sort(key=lambda j: finales[j][1]["area"])
-                for j in vecinos:
+                for j in vecinos[:2]:
+                    clave = (int(ck.min()), len(ck), int(finales[j][0].min()), len(finales[j][0]))
+                    if clave in probados:
+                        continue
+                    probados.add(clave)
                     intentos += 1
                     union = np.r_[ck, finales[j][0]]
-                    r_u = resolver(union, lado)
+                    r_u = resolver(union, lado, permitir_darts=False)
                     if r_u["ok"] and len(r_u["patrones"]) <= max(len(finales[k][1].get("patrones", [])),
                                                                  len(finales[j][1].get("patrones", []))):
                         if progreso:
