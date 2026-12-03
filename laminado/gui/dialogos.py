@@ -94,4 +94,107 @@ class DialogoCobertura(QtWidgets.QDialog):
         return out
 
 
+class DialogoPatronaje(QtWidgets.QDialog):
+    """Opciones del patronaje por secciones (patrones de corte de tubos y uniones)."""
+
+    def __init__(self, padre, proyecto):
+        super().__init__(padre)
+        self.p = proyecto
+        self.setWindowTitle("Patrones de corte por secciones")
+        f = QtWidgets.QFormLayout(self)
+        expl = QtWidgets.QLabel(
+            "Genera los patrones de corte que cubren las zonas elegidas. Tubos: se sigue el eje, se corta "
+            "una sección perpendicular cada pocos mm, cada sección se parte por la línea de partición del "
+            "molde y el patrón es el desarrollo en plano que conserva la longitud real de cada sección. "
+            "Uniones: desarrollo conservando la longitud de cada arista. Cada patrón se comprueba simulando "
+            "el tejido; si no es fabricable o su forma depende de cómo se drapee más que la tolerancia, se "
+            "corta con un corte recto y se repite.")
+        expl.setWordWrap(True)
+        f.addRow(expl)
+        nombres = [n for n in proyecto.molde.selecciones if not n.startswith("_")]
+        self.tubos = QtWidgets.QListWidget()
+        self.tubos.setSelectionMode(QtWidgets.QAbstractItemView.MultiSelection)
+        self.uniones = QtWidgets.QListWidget()
+        self.uniones.setSelectionMode(QtWidgets.QAbstractItemView.MultiSelection)
+        for n in nombres:
+            self.tubos.addItem(n)
+            self.uniones.addItem(n)
+        self.tubos.setMaximumHeight(130)
+        self.uniones.setMaximumHeight(130)
+        f.addRow("Zonas tubulares (por secciones)", self.tubos)
+        self.uniones.setToolTip("Sólo para dar nombre a los patrones de lo que no cubren los tubos; lo que "
+                                "quede fuera de cualquier zona se cubre igualmente (patrones «RESTO»).")
+        f.addRow("Zonas de unión (opcional)", self.uniones)
+        self.apertura = QtWidgets.QComboBox()
+        self.apertura.addItem("Automática (normal al plano medio de la pieza)", None)
+        for t, v in (("X", (1, 0, 0)), ("Y", (0, 1, 0)), ("Z", (0, 0, 1))):
+            self.apertura.addItem(f"Eje {t}", v)
+        f.addRow("Apertura del molde", self.apertura)
+        self.particion = QtWidgets.QCheckBox("Un patrón por cada mitad del molde (molde de dos conchas)")
+        self.particion.setChecked(True)
+        f.addRow("", self.particion)
+
+        def caja(v, lo, hi, suf=" mm", dec=1):
+            s = QtWidgets.QDoubleSpinBox()
+            s.setRange(lo, hi)
+            s.setDecimals(dec)
+            s.setValue(v)
+            s.setSuffix(suf)
+            return s
+        self.paso = caja(2.0, 0.5, 20)
+        f.addRow("Distancia entre secciones", self.paso)
+        self.solape = caja(10.0, 0, 100)
+        f.addRow("Solape entre patrones", self.solape)
+        self.margen = caja(10.0, 0, 100)
+        self.margen.setToolTip("Tejido que pasa a la otra mitad del molde en la línea de partición")
+        f.addRow("Vuelta en la línea de partición", self.margen)
+        self.mat = QtWidgets.QComboBox()
+        self.mat.addItems([k for k, v in proyecto.materiales.items() if v.tipo != "nucleo"])
+        f.addRow("Material (cizalla admisible)", self.mat)
+        self.ori = QtWidgets.QLineEdit("0, 45")
+        self.ori.setToolTip("Cada patrón debe poder colocarse con el tejido a estas orientaciones respecto al "
+                            "eje del tubo (±45 es simétrico: basta con 45)")
+        f.addRow("Orientaciones a comprobar (°)", self.ori)
+        self.tol = caja(1.0, 0.1, 20, dec=2)
+        f.addRow("Tolerancia de forma", self.tol)
+        self.lmin = caja(25.0, 5, 1000)
+        f.addRow("Largo mínimo de un patrón", self.lmin)
+        fila = QtWidgets.QHBoxLayout()
+        self.carpeta = QtWidgets.QLineEdit()
+        b = QtWidgets.QPushButton("…")
+        b.clicked.connect(self._elegir)
+        fila.addWidget(self.carpeta)
+        fila.addWidget(b)
+        f.addRow("Carpeta de salida (DXF, PDF, Excel)", fila)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+        self.resize(600, 720)
+
+    def _elegir(self):
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Carpeta de salida")
+        if d:
+            self.carpeta.setText(d)
+
+    def opciones(self):
+        from ..patronaje.patrones import OpcionesPatronaje
+        try:
+            oris = tuple(float(x) for x in self.ori.text().replace(";", ",").split(",") if x.strip())
+        except ValueError:
+            QtWidgets.QMessageBox.warning(self, "Orientaciones", "Escribe números separados por comas.")
+            return None
+        tubos = [i.text() for i in self.tubos.selectedItems()]
+        if not tubos:
+            QtWidgets.QMessageBox.warning(self, "Zonas", "Elige al menos una zona tubular.")
+            return None
+        mat = self.p.materiales[self.mat.currentText()]
+        op = OpcionesPatronaje(apertura=self.apertura.currentData(), particion=self.particion.isChecked(),
+                               paso_secciones=self.paso.value(), solape=self.solape.value(),
+                               margen_particion=self.margen.value(), orientaciones=oris or (0.0,),
+                               cizalla_max=mat.cizalla_aviso, tolerancia_forma=self.tol.value(),
+                               longitud_min=self.lmin.value())
+        return op, tubos, [i.text() for i in self.uniones.selectedItems()], self.carpeta.text().strip()
+
+
 del QtCore

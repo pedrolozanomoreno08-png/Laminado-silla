@@ -1,0 +1,283 @@
+"""Patrones de corte por secciones para zonas tubulares de un molde.
+
+Para cada zona (Named Selection tubular):
+  eje → estaciones → medias secciones por cada mitad del molde → desarrollo plano.
+Cada trozo se valida:
+  * desarrollo: residuo de longitudes y deformación de celda (σ1, σ2);
+  * tejido: simulación cinemática sobre la superficie del propio trozo a cada orientación pedida
+    (0°, 45°…): cizalla máxima frente al aviso del material y diferencia de forma (mm) entre el
+    patrón por secciones y el patrón que sale de la simulación (tras alinearlos).
+Si un trozo no cumple, se corta por una sección (corte recto perpendicular al eje) y se repite
+con cada mitad; los trozos consecutivos solapan ``solape`` mm."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..geom.malla import TriMesh
+from .desarrollo import Desarrollo, deformacion_celdas, desarrollar, medias_secciones
+from .secciones import Eje, seguir_eje
+
+
+@dataclass
+class OpcionesPatronaje:
+    apertura: tuple | None = None        # dirección de apertura del molde (None: automática)
+    particion: bool = True               # True: un patrón por mitad del molde; False: envolvente
+    paso_secciones: float = 2.0          # mm entre secciones
+    paso_ancho: float = 2.0              # mm entre puntos de la rejilla a lo ancho
+    solape: float = 10.0                 # mm de solape entre trozos consecutivos del mismo tubo
+    margen_particion: float = 10.0       # mm de vuelta sobre la otra mitad del molde
+    orientaciones: tuple = (0.0, 45.0)   # orientaciones del tejido que deben ser fabricables
+    cizalla_max: float = 25.0            # grados (aviso del material)
+    tolerancia_forma: float = 1.0        # mm: diferencia máx. patrón por secciones / simulación
+    longitud_min: float = 25.0           # mm: trozo más corto admisible
+    paso_eje: float = 4.0                # mm entre secciones al seguir el eje
+    h_simulacion: float = 2.5            # mm: celda de la red del tejido en la comprobación
+
+
+@dataclass
+class Patron:
+    nombre: str
+    zona: str
+    lado: str                       # "I"/"D" (o "−"/"+") o "" si envuelve el tubo
+    s0: float
+    s1: float
+    contorno_corte: np.ndarray      # (k, 2) con solapes y vuelta de partición
+    contorno_neto: np.ndarray       # (k, 2) zona que cubre sin solapes
+    cresta: np.ndarray              # (m, 2) línea media del patrón (referencia de colocación)
+    desarrollo: Desarrollo
+    informe: dict = field(default_factory=dict)
+
+    @property
+    def fabricable(self) -> bool:
+        return bool(self.informe.get("fabricable", False))
+
+
+def apertura_automatica(m: TriMesh) -> np.ndarray:
+    """Dirección de menor extensión de la pieza (normal al plano medio): para un cuadro de
+    bicicleta, la dirección lateral, que es la de apertura del molde de dos conchas."""
+    V = m.V - m.V.mean(0)
+    w, U = np.linalg.eigh(np.cov(V.T))
+    a = U[:, 0]
+    k = int(np.argmax(np.abs(a)))
+    return a * np.sign(a[k])
+
+
+def _alinear(A, B):
+    """Mejor colocación rígida de los puntos 2D B sobre A (Kabsch; se admite el reflejo, que sólo
+    depende del convenio de cara de la simulación). Devuelve (distancia máxima, función que
+    transforma puntos de B al marco de A)."""
+    ca, cb = A.mean(0), B.mean(0)
+    mejor = None
+    for refl in (1.0, -1.0):
+        S = np.diag([1.0, refl])
+        Bs = (B - cb) @ S
+        U, _, Vt = np.linalg.svd(Bs.T @ (A - ca))
+        d = np.sign(np.linalg.det(U @ Vt))
+        R = U @ np.diag([1, d]) @ Vt
+        dist = float(np.linalg.norm(Bs @ R + ca - A, axis=1).max())
+        if mejor is None or dist < mejor[0]:
+            mejor = (dist, (lambda Q, S=S, R=R: ((np.asarray(Q) - cb) @ S) @ R + ca))
+    return mejor
+
+
+def _contorno(X):
+    """Borde de la rejilla plana (M, N, 2) en sentido antihorario."""
+    return np.vstack([X[0, :], X[1:, -1], X[-1, -2::-1], X[-2:0:-1, 0]])
+
+
+def _neto(d: Desarrollo, i0: int, i1: int, X=None):
+    """Contorno neto: filas i0..i1 y, en cada fila, entre las fracciones de partición."""
+    X = d.X if X is None else X
+    izq, der = [], []
+    for i in range(i0, i1 + 1):
+        fila = X[i]
+        L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(fila, axis=0), axis=1))]
+        f0, f1 = d.filas[i].neta
+        izq.append([np.interp(f0 * L[-1], L, fila[:, k]) for k in range(2)])
+        der.append([np.interp(f1 * L[-1], L, fila[:, k]) for k in range(2)])
+    izq, der = np.array(izq), np.array(der)
+    return np.vstack([izq, der[::-1]])
+
+
+def _cresta(d: Desarrollo, i0, i1, X=None):
+    X = d.X if X is None else X
+    out = []
+    for i in range(i0, i1 + 1):
+        fila = X[i]
+        L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(fila, axis=0), axis=1))]
+        f0, f1 = d.filas[i].neta
+        out.append([np.interp(0.5 * (f0 + f1) * L[-1], L, fila[:, k]) for k in range(2)])
+    return np.array(out)
+
+
+def evaluar_trozo(d: Desarrollo, i0: int, i1: int, eje: Eje, op: OpcionesPatronaje,
+                  molde=None) -> dict:
+    """Informe de precisión y producibilidad de un trozo (filas i0..i1 netas).
+
+    ``molde``: Consultor de la superficie sobre la que se simula el tejido (la zona entera, para
+    que la red pueda rodear el tubo como el tejido real); por defecto, el propio trozo."""
+    from ..drapeado.simular import OpcionesDrapeado, simular_capa
+    from ..geom.consulta import Consultor
+    inf = {}
+    # 1) precisión del desarrollo: cada sección en plano frente a su longitud real
+    fila_plana = np.linalg.norm(np.diff(d.X, axis=1), axis=2).sum(1)
+    real = np.array([f.longitud for f in d.filas])
+    inf["n_secciones"] = int(i1 - i0 + 1)
+    inf["error_seccion_max_mm"] = float(np.abs(fila_plana - real)[i0:i1 + 1].max())
+    inf["residuo_max_mm"] = d.residuo_max
+    m3, m2 = d.malla3d, d.malla2d
+    inf["area_3d_mm2"] = m3.area
+    inf["area_plana_mm2"] = m2.area
+    s1, s2, ciz = deformacion_celdas(d)
+    # masa de deformación por fila (para decidir dónde cortar si hay que dividir)
+    Nn = d.G.shape[1]
+    fila_tri = (m3.F.min(1) // Nn)
+    inf["_masa_filas"] = np.bincount(fila_tri, weights=np.abs(s1 - 1) + np.abs(1 - s2),
+                                     minlength=d.G.shape[0])
+    inf["deformacion_max_%"] = float(100 * max(abs(s1.max() - 1), abs(1 - s2.min())))
+    inf["cizalla_desarrollo_max"] = float(ciz.max())
+    # 2) tejido: simulación sobre la superficie del trozo a cada orientación
+    M, N = d.G.shape[:2]
+    Xv = d.X.reshape(-1, 2)
+    ic, jc = M // 2, N // 2
+    semilla = d.G[ic, jc]
+    t = eje.tangente(d.s[ic])
+    n = d.filas[ic].N[jc]
+    t = t - (t @ n) * n
+    t /= np.linalg.norm(t)
+    b = np.cross(n, t)
+    cons = molde if molde is not None else Consultor(m3)
+    peor_c, peor_f, motivos = 0.0, 0.0, []
+    falla_caras = np.zeros(m3.nf, bool)
+    for ang in op.orientaciones:
+        a = np.radians(ang)
+        dirn = np.cos(a) * t + np.sin(a) * b
+        try:
+            r = simular_capa(m3, cons, semilla, dirn,
+                             OpcionesDrapeado(estrategia="geodesica", h=op.h_simulacion))
+        except Exception as e:                                 # noqa: BLE001
+            motivos.append(f"simulación a {ang:g}° fallida ({e})")
+            continue
+        g = np.abs(r.cizalla())
+        cub = r.cara_cubierta()
+        gmax = float(np.nanmax(g[cub])) if cub.any() else 90.0
+        ok_v = np.zeros(m3.nv, bool)
+        ok_v[m3.F[cub].ravel()] = True
+        dif, transf = _alinear(Xv[ok_v], r.uv[ok_v]) if ok_v.sum() > 3 else (np.inf, None)
+        if transf is not None:
+            inf[f"_uv_{ang:g}"] = transf(r.uv).reshape(M, N, 2)
+        inf[f"cizalla_{ang:g}"] = gmax
+        inf[f"diferencia_forma_{ang:g}_mm"] = dif
+        inf[f"cubierto_{ang:g}_%"] = float(100 * m3.face_areas[cub].sum() / m3.area)
+        peor_c, peor_f = max(peor_c, gmax), max(peor_f, dif)
+        falla_caras |= cub & (np.nan_to_num(g, nan=90.0) > op.cizalla_max)
+        if gmax > op.cizalla_max:
+            motivos.append(f"cizalla {gmax:.1f}° a {ang:g}° (máx {op.cizalla_max:g}°)")
+        if dif > op.tolerancia_forma:
+            motivos.append(f"forma distinta según se drapee: {dif:.2f} mm a {ang:g}° "
+                           f"(tolerancia {op.tolerancia_forma:g} mm)")
+        if 100 - inf[f"cubierto_{ang:g}_%"] > 5.0:
+            motivos.append(f"el tejido no cubre el {100 - inf[f'cubierto_{ang:g}_%']:.1f} % a {ang:g}°")
+    inf["solo_forma"] = bool(motivos) and all(m.startswith("forma") for m in motivos)
+    if inf["error_seccion_max_mm"] > op.tolerancia_forma:
+        motivos.append(f"forma: sección {inf['error_seccion_max_mm']:.2f} mm más corta o larga en "
+                       f"plano que en la pieza (tolerancia {op.tolerancia_forma:g} mm)")
+        inf["solo_forma"] = all(m.startswith("forma") for m in motivos)
+        inf["fabricable"] = False
+    inf["cizalla_max"] = peor_c
+    inf["diferencia_forma_max_mm"] = peor_f
+    inf["fabricable"] = not motivos
+    inf["motivos"] = motivos
+    # fila (estación) donde se concentran los fallos, para cortar ahí
+    if falla_caras.any():
+        filas_cara = (m3.F[falla_caras] // N).min(1)
+        inf["_filas_fallo"] = filas_cara
+    return inf
+
+
+def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None = None,
+                  apertura=None, progreso=None) -> list[Patron]:
+    """Patrones de una zona tubular ``m`` (submalla de la zona)."""
+    if eje is None:
+        eje = seguir_eje(m, paso=op.paso_eje)
+    a = np.asarray(apertura if apertura is not None else op.apertura, float)
+    radio = None
+    L = eje.longitud
+    n_est = max(2, int(round(L / op.paso_secciones)) + 1)
+    ss = np.linspace(0.0, L, n_est)                    # estaciones equiespaciadas, la última en L
+    from ..geom.consulta import Consultor
+    molde = Consultor(m)
+    lados = [(-1, "I"), (+1, "D")] if op.particion else [(-1, "")]
+    out = []
+    for lado, etiqueta in lados:
+        # ancho de rejilla: el de la media sección más ancha
+        prueba = medias_secciones(m, eje, ss[:: max(1, len(ss) // 12)], a, lado, 8,
+                                  op.margen_particion, radio, op.particion)
+        if not prueba:
+            continue
+        ancho = max(f.longitud for f in prueba)
+        n_puntos = max(9, int(np.ceil(ancho / op.paso_ancho)) + 1)
+        filas = medias_secciones(m, eje, ss, a, lado, n_puntos, op.margen_particion, radio,
+                                 op.particion)
+        S = np.array([f.s for f in filas])
+        pendientes = [(S[0], S[-1])]
+        trozos = []
+        while pendientes:
+            sa, sb = pendientes.pop(0)
+            ia = int(np.searchsorted(S, sa - op.solape / 2 - 1e-9))
+            ib = int(np.searchsorted(S, sb + op.solape / 2 + 1e-9, side="right") - 1)
+            i0 = int(np.searchsorted(S, sa - 1e-9)) - ia
+            i1 = int(np.searchsorted(S, sb + 1e-9, side="right") - 1) - ia
+            d = desarrollar(filas[ia:ib + 1])
+            inf = evaluar_trozo(d, i0, i1, eje, op, molde)
+            if progreso:
+                progreso(f"{zona} {etiqueta}: {sa:.0f}–{sb:.0f} mm "
+                         f"{'OK' if inf['fabricable'] else '; '.join(inf['motivos'])}")
+            largo = sb - sa
+            if not inf["fabricable"] and largo >= 2 * op.longitud_min:
+                ff = inf.get("_filas_fallo")
+                masa = inf.get("_masa_filas")
+                if inf["solo_forma"] and masa is not None and masa.sum() > 0:
+                    # mediana de la deformación del desarrollo: repartida → a la mitad;
+                    # concentrada (p. ej. un abocinamiento) → se aísla esa zona
+                    cum = np.cumsum(masa) / masa.sum()
+                    sc = float(np.interp(0.5, cum, d.s))
+                elif ff is None or not len(ff):
+                    sc = 0.5 * (sa + sb)
+                else:                              # fallo localizado: se corta en él
+                    sc = float(np.median(d.s[ff]))
+                # cortar lejos del fallo si está en un extremo: el trozo malo queda corto
+                sc = float(np.clip(sc, sa + op.longitud_min, sb - op.longitud_min))
+                pendientes[:0] = [(sa, sc), (sc, sb)]
+                continue
+            inf.pop("_filas_fallo", None)
+            inf.pop("_masa_filas", None)
+            if not inf["fabricable"] and inf["solo_forma"] and all(
+                    f"_uv_{o:g}" in inf for o in op.orientaciones):
+                # superficie no desarrollable a la precisión pedida, pero el tejido la cubre sin
+                # pasar de la cizalla: un patrón por orientación (el de la simulación)
+                inf["variantes"] = {o: inf[f"_uv_{o:g}"] for o in op.orientaciones}
+                inf["fabricable"] = True
+                inf["motivos"] = [f"patrón distinto para cada orientación "
+                                  f"({', '.join(f'{o:g}°' for o in op.orientaciones)})"]
+            elif not inf["fabricable"]:
+                inf["motivos"].append(f"trozo de {largo:.0f} mm: no se puede dividir más "
+                                      f"(mínimo {op.longitud_min:g} mm)")
+            for ori in op.orientaciones:
+                inf.pop(f"_uv_{ori:g}", None)
+            trozos.append((sa, sb, d, i0, i1, inf))
+        trozos.sort(key=lambda x: x[0])
+        for k, (sa, sb, d, i0, i1, inf) in enumerate(trozos, 1):
+            nombre = f"{zona}-{etiqueta}{k}" if etiqueta else f"{zona}-{k}"
+            var = inf.pop("variantes", None)
+            if var:
+                for o, X in var.items():
+                    out.append(Patron(f"{nombre}-{o:g}°", zona, etiqueta, sa, sb, _contorno(X),
+                                      _neto(d, i0, i1, X), _cresta(d, i0, i1, X), d,
+                                      dict(inf, orientacion=o)))
+            else:
+                out.append(Patron(nombre, zona, etiqueta, sa, sb, _contorno(d.X), _neto(d, i0, i1),
+                                  _cresta(d, i0, i1), d, inf))
+    return out

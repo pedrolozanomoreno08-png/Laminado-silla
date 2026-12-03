@@ -133,6 +133,22 @@ class Vista3D(QtCore.QObject):
                                                                   "vertical": True, "n_labels": min(nmax + 2, 8),
                                                                   "fmt": "%.0f"}))
 
+    def patrones(self, nombre, mallas, colores):
+        """Zona neta de cada patrón sobre la pieza, cada uno de un color (rojo si no es fabricable)."""
+        self.quitar(nombre)
+        if not mallas:
+            return
+        V, F, C, n = [], [], [], 0
+        for m, c in zip(mallas, colores):
+            V.append(m.V + m.vertex_normals * 0.25)
+            F.append(m.F + n)
+            C.append(np.repeat(np.asarray(c, np.uint8)[None], m.nf, 0))
+            n += m.nv
+        pd = pv.PolyData(np.vstack(V), np.c_[np.full(sum(len(f) for f in F), 3), np.vstack(F)].ravel())
+        pd.cell_data["color"] = np.vstack(C)
+        self.poner(nombre, self.plotter.add_mesh(pd, scalars="color", rgb=True, name=nombre, pickable=False,
+                                                 render=False, show_edges=False))
+
     def red(self, nombre, red, color="#555555"):
         """Dibuja los hilos de la red cinemática."""
         self.quitar(nombre)

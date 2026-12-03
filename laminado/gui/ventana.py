@@ -167,6 +167,9 @@ class VentanaPrincipal(QtWidgets.QMainWindow):
         m.addAction(self._accion("Nuevo núcleo", self.nuevo_nucleo))
         m.addAction(self._accion("Asistente de laminado (lista de orientaciones)…", self.asistente))
         m.addAction(self._accion("Cobertura completa automática (parches producibles)…", self.cobertura_auto))
+        m = mb.addMenu("&Patrones")
+        m.addAction(self._accion("Patrones de corte por secciones (tubos y uniones)…", self.patronaje, "Ctrl+P"))
+        m.addAction(self._accion("Ocultar patrones en la vista", self.ocultar_patrones))
         m = mb.addMenu("&Drapeado")
         self.a_sim = self._accion("Simular capa seleccionada", self.simular_sel, "F5", sp.SP_MediaPlay)
         self.a_sim_todas = self._accion("Simular todas las capas", self.simular_todas, "Shift+F5", sp.SP_MediaSeekForward)
@@ -959,6 +962,75 @@ class VentanaPrincipal(QtWidgets.QMainWindow):
                 self._seleccionar("secuencia", informes[0][0].secuencia)
             QtWidgets.QMessageBox.information(self, "Cobertura completa", "\n".join(lineas))
         self._ejecutar(fn, fin, texto="Cubriendo el molde con parches…", con_progreso=True)
+
+    # ================================================================ patronaje
+    def patronaje(self):
+        """Patrones de corte por secciones: tubos (eje + secciones + desarrollo) y uniones."""
+        if self.p.molde is None or self._ocupado:
+            return
+        from .dialogos import DialogoPatronaje
+        dlg = DialogoPatronaje(self, self.p)
+        if not dlg.exec():
+            return
+        r = dlg.opciones()
+        if not r:
+            return
+        op, tubos, uniones, carpeta = r
+        M = self.p.molde.malla
+        sel = self.p.molde.selecciones
+
+        def mascara(n):
+            m = np.zeros(M.nf, bool)
+            m[np.asarray(sel[n], int)] = True
+            return m
+
+        def fn(progreso):
+            from ..patronaje.libres import patronar_molde
+            pats = patronar_molde(M, {n: mascara(n) for n in tubos}, op,
+                                  {n: mascara(n) for n in uniones}, progreso=progreso)
+            rutas = []
+            if carpeta:
+                from ..patronaje.salidas import exportar_todo
+                progreso("Escribiendo DXF, tabla de precisión e informe PDF…")
+                rutas = exportar_todo(pats, carpeta, M, titulo=f"Patrones de corte — {self.p.nombre}")
+            return pats, rutas
+
+        def fin(res):
+            pats, rutas = res
+            self.patrones_secciones = pats
+            self._dibujar_patrones()
+            malos = [p.nombre for p in pats if not p.fabricable]
+            lin = [f"{len(pats)} patrones ({len(pats) - len(malos)} fabricables)."]
+            if pats:
+                peor = max(pats, key=lambda p: p.informe.get("diferencia_forma_max_mm", 0))
+                lin.append(f"Mayor diferencia con el tejido simulado: {peor.informe['diferencia_forma_max_mm']:.2f} mm "
+                           f"({peor.nombre}); cizalla máxima "
+                           f"{max(p.informe.get('cizalla_max', 0) for p in pats):.1f}°.")
+            if malos:
+                lin.append("No fabricables (revisar): " + ", ".join(malos))
+            if rutas:
+                lin.append(f"Salidas en {carpeta}: un DXF por patrón, todos_los_patrones.dxf, "
+                           "precision_patrones.xlsx/.csv y patrones.pdf.")
+            QtWidgets.QMessageBox.information(self, "Patrones de corte", "\n".join(lin))
+        self._ejecutar(fn, fin, texto="Calculando patrones por secciones…", con_progreso=True)
+
+    def _dibujar_patrones(self):
+        from ..patronaje.libres import superficie_neta
+        pats = getattr(self, "patrones_secciones", None) or []
+        rng = np.random.default_rng(7)
+        mallas, cols = [], []
+        for p in pats:
+            mallas.append(superficie_neta(p))
+            c = rng.integers(60, 230, 3) if p.fabricable else np.array([214, 39, 40])
+            if p.fabricable:
+                c[0] = min(c[0], 150)               # sin rojos puros: el rojo es «no fabricable»
+            cols.append(c)
+        self.vista.patrones("patrones", mallas, cols)
+        self.vista.render()
+
+    def ocultar_patrones(self):
+        self.vista.quitar("patrones")
+        self.vista.render()
 
     # ================================================================= salidas
     def _carpeta(self, titulo):
