@@ -89,6 +89,48 @@ def contorno_suave(P, paso: float = 0.5, sigma: float = 1.5):
     return np.asarray(LinearRing(R).simplify(0.02).coords)[:-1]
 
 
+def contorno_de_taller(cc, cn, radio: float = 5.0, holgura: float = 3.0, sigma: float = 2.0,
+                       radio_cierre: float | None = None):
+    """Contorno de corte limpio, como lo dibujaría un patronista: el borde del desarrollo con su
+    solape (``cc``) pierde los dientes y las astillas de la malla con un cierre y una apertura
+    morfológicos de ``radio`` mm; nunca se queda a menos de ``holgura`` mm de la zona neta ``cn``.
+    Con darts el cierre usa ``radio_cierre`` (pequeño) para no rellenar las aberturas.
+    Devuelve (corte, neto) suavizados; el neto sólo se suaviza (es la línea de referencia)."""
+    rc = radio if radio_cierre is None else radio_cierre
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    def mayor(g):
+        if g.is_empty:
+            return None
+        gs = getattr(g, "geoms", [g])
+        return max(gs, key=lambda x: x.area)
+
+    if len(cc) < 3 or len(cn) < 3:
+        return cc, cn
+    try:
+        C = Polygon(cc).buffer(0)
+        Nn = Polygon(cn).buffer(0)
+        neto = mayor(Nn)
+        if neto is None or C.is_empty:
+            return cc, cn
+        cerr = C.buffer(rc, join_style=1).buffer(-rc, join_style=1)
+        abie = cerr.buffer(-radio, join_style=1).buffer(radio, join_style=1)
+        g = mayor(unary_union([abie, neto.buffer(holgura, join_style=1)]))
+        # sin agujeros: el corte es un único contorno exterior
+        corte = np.asarray(g.exterior.coords)[:-1]
+        corte = contorno_suave(corte, paso=0.5, sigma=sigma)
+        n_s = contorno_suave(np.asarray(neto.exterior.coords)[:-1], paso=0.5, sigma=sigma)
+        # el suavizado no puede comerse la holgura: si el neto se sale, se vuelve a unir
+        Pc = Polygon(corte).buffer(0)
+        if not Pc.contains(Polygon(n_s).buffer(0.5 * holgura)):
+            Pc = mayor(unary_union([Pc, Polygon(n_s).buffer(holgura, join_style=1)]))
+            corte = np.asarray(Pc.exterior.coords)[:-1]
+        return corte, n_s
+    except Exception:
+        return cc, cn
+
+
 def _contorno_caras(X, F, caras):
     """Bucle exterior (2D) del conjunto de caras."""
     sub = TriMesh(np.c_[X, np.zeros(len(X))], F[caras])
@@ -552,6 +594,9 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                 X = X - X.min(0)
                 cc = contorno_suave(_contorno_caras(X, malla.F, np.arange(malla.nf)), sigma=0.8)
                 cn = contorno_suave(_contorno_caras(X, malla.F, np.nonzero(neto_sub)[0]), sigma=0.8)
+                cc, cn = contorno_de_taller(cc, cn, radio=min(5.0, 0.5 * op.solape),
+                                            holgura=min(3.0, 0.3 * op.solape),
+                                            radio_cierre=1.5 if inf.get("darts", 0) else None)
                 c0 = cn.mean(0)
                 ejeplano = np.array([c0 - [0.4 * np.ptp(cn[:, 0]), 0], c0 + [0.4 * np.ptp(cn[:, 0]), 0]])
                 dd = DesarrolloLibre(malla, X, neto_sub, inf.get("residuo_max_mm", 0.0), 0.0)
