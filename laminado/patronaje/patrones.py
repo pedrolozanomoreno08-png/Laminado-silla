@@ -33,7 +33,9 @@ class OpcionesPatronaje:
     margen_particion: float = 10.0       # mm de vuelta sobre la otra mitad del molde
     orientaciones: tuple = (0.0, 45.0)   # orientaciones del tejido que deben ser fabricables
     cizalla_max: float = 35.0            # grados (límite del material: por encima, «rojo»)
-    tolerancia_forma: float = 3.0        # mm: diferencia máx. patrón por secciones / simulación
+    tolerancia_forma: float = 6.0        # mm: diferencia máx. patrón por secciones / simulación
+    #                                      (queda dentro del solape de costura y de los brazos)
+    longitud_min_tubo: float = 60.0      # mm: tramos de tubo más cortos los cubren las uniones
     longitud_min: float = 15.0           # mm: trozo más corto admisible (por cizalla)
     longitud_min_remate: float = 10.0    # mm: remates de uniones (sin otra solución) aún más pequeños
     longitud_min_forma: float = 80.0     # mm: por debajo, si sólo falla la forma, no se corta más:
@@ -255,7 +257,7 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
                             | (salto > 3.0 * op.paso_secciones + 0.5))[0]
         tramos = np.split(np.arange(len(S)), cortes + 1)
         pendientes = [(S[t[0]], S[t[-1]], t[0], t[-1]) for t in tramos
-                      if S[t[-1]] - S[t[0]] >= op.longitud_min]
+                      if S[t[-1]] - S[t[0]] >= max(op.longitud_min, op.longitud_min_tubo)]
         trozos = []
         while pendientes:
             sa, sb, r0, r1 = pendientes.pop(0)
@@ -269,7 +271,8 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
                 progreso(f"{zona} {etiqueta}: {sa:.0f}–{sb:.0f} mm "
                          f"{'OK' if inf['fabricable'] else '; '.join(inf['motivos'])}")
             largo = sb - sa
-            minimo = op.longitud_min_forma if inf.get("solo_forma") else op.longitud_min
+            minimo = op.longitud_min_forma if inf.get("solo_forma") else max(op.longitud_min,
+                                                                             op.longitud_min_tubo / 2)
             if not inf["fabricable"] and largo >= 2 * minimo:
                 ff = inf.get("_filas_fallo")
                 masa = inf.get("_masa_filas")

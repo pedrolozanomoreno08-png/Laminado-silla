@@ -162,7 +162,7 @@ class DialogoPatronaje(QtWidgets.QDialog):
         self.ori.setToolTip("Cada patrón debe poder colocarse con el tejido a estas orientaciones respecto al "
                             "eje del tubo (±45 es simétrico: basta con 45)")
         f.addRow("Orientaciones a comprobar (°)", self.ori)
-        self.tol = caja(3.0, 0.1, 20, dec=2)
+        self.tol = caja(6.0, 0.1, 30, dec=2)
         f.addRow("Tolerancia de forma", self.tol)
         self.lmin = caja(15.0, 5, 1000)
         f.addRow("Largo mínimo de un patrón", self.lmin)
