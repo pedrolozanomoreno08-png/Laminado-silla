@@ -114,7 +114,8 @@ def lados_suavizados(M: TriMesh, a, G=None, pasadas: int = 4) -> np.ndarray:
     return lado
 
 
-def bordes_de_recorte(M: TriMesh, G=None, ancho: float = 6.0, radio_min: float = 4.0) -> np.ndarray:
+def bordes_de_recorte(M: TriMesh, G=None, ancho: float = 6.0, radio_min: float = 4.0,
+                      radio_arista: float = 2.5) -> np.ndarray:
     """Redondeos de los bordes libres de la pieza (bocas de pipa, pedalier, sillín…): caras a menos
     de ``ancho`` mm del borde con radio de curvatura menor que ``radio_min``. Ahí el laminado llega
     hasta el borde y se recorta o mecaniza; no piden patrón propio."""
@@ -133,7 +134,25 @@ def bordes_de_recorte(M: TriMesh, G=None, ancho: float = 6.0, radio_min: float =
     if not borde.any():
         return np.zeros(M.nf, bool)
     d = _distancia_desde(G, borde, ancho + 1.0)
-    return (d <= ancho) & (kf > 1.0 / radio_min)
+    rec = (d <= ancho) & (kf > 1.0 / radio_min)
+    # aristas vivas en cualquier sitio (resaltes de portabidones, asientos de tornillos…): detalles
+    # que ningún tejido copia; se laminan por encima y se mecanizan o resuelven con el inserto
+    # (una arista recta es desarrollable: el tejido la dobla; sólo cuenta donde la curvatura
+    # gaussiana se concentra, como el anillo de un resalte o la esquina de un asiento)
+    V, F = M.V, M.F
+    ang = np.zeros(M.nv)
+    for k_ in range(3):
+        e1 = V[F[:, (k_ + 1) % 3]] - V[F[:, k_]]
+        e2 = V[F[:, (k_ + 2) % 3]] - V[F[:, k_]]
+        cs = (e1 * e2).sum(1) / np.maximum(np.linalg.norm(e1, axis=1) * np.linalg.norm(e2, axis=1), 1e-300)
+        np.add.at(ang, F[:, k_], np.arccos(np.clip(cs, -1, 1)))
+    Kv = np.abs(2 * np.pi - ang) / np.maximum(M.vertex_areas, 1e-300)
+    Kv[M.boundary_vertices_mask] = 0.0
+    vivas = (kf > 1.0 / radio_arista) & (Kv[F].max(1) > 1.0 / radio_arista ** 2)
+    if vivas.any():
+        dv = _distancia_desde(G, vivas, 2.5)
+        rec |= dv <= 2.0
+    return rec
 
 
 def _grafo_caras(m: TriMesh):
@@ -664,7 +683,7 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     recorte = bordes_de_recorte(M, G)
     resto &= ~recorte
     if progreso and recorte.any():
-        progreso(f"Bordes de recorte (redondeo de bocas, sin patrón propio): {M.face_areas[recorte].sum():.0f} mm²")
+        progreso(f"Bordes de recorte y aristas vivas (sin patrón propio): {M.face_areas[recorte].sum():.0f} mm²")
     nombres = dict(zonas_libres or {})
     molde = Consultor(M)
     asignado = np.zeros(M.nf, bool)
