@@ -32,6 +32,7 @@ class OpcionesPatronaje:
     cizalla_max: float = 35.0            # grados (límite del material: por encima, «rojo»)
     tolerancia_forma: float = 1.0        # mm: diferencia máx. patrón por secciones / simulación
     longitud_min: float = 15.0           # mm: trozo más corto admisible (por cizalla)
+    longitud_min_remate: float = 10.0    # mm: remates de uniones (sin otra solución) aún más pequeños
     longitud_min_forma: float = 80.0     # mm: por debajo, si sólo falla la forma, no se corta más:
     #                                      patrón exacto para cada orientación (menos piezas)
     paso_eje: float = 4.0                # mm entre secciones al seguir el eje

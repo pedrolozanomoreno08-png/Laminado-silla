@@ -274,7 +274,7 @@ def _referencia(m3: TriMesh, neto):
     return C[f0], t, np.cross(n, t)
 
 
-def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_darts: int = 3):
+def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_darts: int = 6):
     """Cortes en V (darts) en un trozo libre que no cabe en la cizalla admisible.
 
     Cada dart va del borde del trozo (vértice de borde más cercano sobre la superficie) hasta la
@@ -290,15 +290,24 @@ def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_dart
     borde = np.nonzero(m3.boundary_vertices_mask)[0]
     if len(borde) == 0:
         return None
-    darts, mejor, peor_prev = [], None, np.inf
+    darts, mejor, peor_prev, sin_mejora = [], None, np.inf, 0
     masa = np.where(neto, masa, 0.0)
     for k in range(max_darts):
+        # no repetir: ni la punta cerca de otra punta ni el arranque cerca de otro arranque
+        Cc = m3.face_centroids
+        for dd_ in darts:
+            masa = np.where(np.linalg.norm(Cc - dd_.puntos[-1], axis=1) < 4.0, 0.0, masa)
         f = int(np.argmax(masa))
         if masa[f] <= 0:
             break
         v = int(m3.F[f, 0])
         dist = dj(m3.adyacencia, indices=v)
-        bv = int(borde[np.argmin(dist[borde])])
+        libres_b = borde
+        for dd_ in darts:
+            libres_b = libres_b[np.linalg.norm(m3.V[libres_b] - dd_.puntos[0], axis=1) > 5.0]
+        if len(libres_b) == 0:
+            break
+        bv = int(libres_b[np.argmin(dist[libres_b])])
         try:
             cam = camino_vertices(m3, bv, v)
         except ValueError:
@@ -318,8 +327,12 @@ def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_dart
             # la deformación que queda guía el siguiente dart
             masa = np.where(neto & cub, np.nan_to_num(g, nan=90.0) * m3.face_areas, 0.0)
         if peor >= peor_prev - 0.5:
-            break                                  # el dart no mejora: se deja de añadir
-        peor_prev = peor
+            sin_mejora += 1                        # dos darts seguidos sin mejorar: se para
+            if sin_mejora >= 2:
+                break
+        else:
+            sin_mejora = 0
+            peor_prev = peor
         if peor <= op.cizalla_max:
             mejor = (res, len(darts), peor)
             break
@@ -416,7 +429,9 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         minimo = op.longitud_min
         proy = res["proy"]
         if res["extension"] < 2 * minimo:
-            return None
+            minimo = getattr(op, "longitud_min_remate", minimo)    # remate pequeño de una unión
+            if res["extension"] < 2 * minimo:
+                return None
         masa = res["masa"]
         if masa.sum() > 0:
             orden = np.argsort(proy)
