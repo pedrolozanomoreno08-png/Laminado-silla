@@ -532,6 +532,8 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                 inf_d = dict(base_inf, fabricable=True, cizalla_max=peor, darts=n_d, orientacion=o,
                              motivos=[f"{n_d} corte(s) en V (dart); patrón de la simulación a {o:g}°"])
                 pats.append((f"-{o:g}°" if len(res_d) > 1 else "", r.uv, r.malla, neto_sub, inf_d))
+            if not getattr(op, "variantes_orientacion", True):
+                pats = [(("",) + pats[0][1:4] + (dict(pats[0][4], motivos=[f"{n_d} corte(s) en V (dart)"]),))]
             res.update(ok=True, patrones=pats)
         return res
 
@@ -544,14 +546,23 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     G_suave = sp.coo_matrix((np.ones(suave.sum()), (ef_[suave, 0], ef_[suave, 1])), shape=(M.nf, M.nf))
     G_suave = (G_suave + G_suave.T).tocsr()
 
+    frag_min = max(50.0, 0.15 * min(a_min, 225.0))     # fragmento mínimo al dividir (mm²)
+
+    def por_mitades(caras):
+        # último recurso (uniones sin partición): por la línea de partición del molde
+        if op.particion:
+            return None
+        partes = [caras[lado_cara[caras] < 0], caras[lado_cara[caras] > 0]]
+        return partes if all(Af[q].sum() >= frag_min for q in partes) else None
+
     def dividir(caras, res):
         # 1) por las aristas marcadas, si el trozo las cruza (cada cara de la placa por su lado)
         nn, ll = connected_components(G_suave[caras][:, caras], directed=False)
         if nn > 1:
             partes = [caras[ll == k] for k in range(nn)]
-            grandes_p = [q for q in partes if Af[q].sum() >= max(50.0, 0.15 * a_min)]
+            grandes_p = [q for q in partes if Af[q].sum() >= frag_min]
             if len(grandes_p) >= 2:
-                resto_p = [q for q in partes if Af[q].sum() < max(50.0, 0.15 * a_min)]
+                resto_p = [q for q in partes if Af[q].sum() < frag_min]
                 for q in resto_p:          # fragmentos al trozo grande con más aristas en común
                     k = int(np.argmax([G[q][:, g].nnz for g in grandes_p]))
                     grandes_p[k] = np.r_[grandes_p[k], q]
@@ -561,7 +572,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         if res["extension"] < 2 * minimo:
             minimo = getattr(op, "longitud_min_remate", minimo)    # remate pequeño de una unión
             if res["extension"] < 2 * minimo:
-                return None
+                return por_mitades(caras)
         masa = res["masa"]
         if masa.sum() > 0:
             orden = np.argsort(proy)
@@ -570,8 +581,8 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         else:
             corte = float(np.median(proy))
         corte = float(np.clip(corte, proy.min() + minimo, proy.max() - minimo))
-        partes = _dividir(caras, proy < corte, G, Af, max(50.0, 0.15 * a_min))
-        return partes if len(partes) >= 2 else None
+        partes = _dividir(caras, proy < corte, G, Af, frag_min)
+        return partes if len(partes) >= 2 else por_mitades(caras)
 
     def procesar(lado, etq, comps, k0):
         out = []
