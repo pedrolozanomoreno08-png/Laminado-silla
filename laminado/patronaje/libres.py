@@ -425,6 +425,8 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     Af = M.face_areas
     lado_cara = lados_suavizados(M, a, G)
     lados = [(-1, "I"), (+1, "D")] if op.particion else [(0, "")]
+    if op.particion and getattr(op, "solo_lado", None) in ("I", "D"):
+        lados = [x for x in lados if x[1] == op.solo_lado]     # cálculo por mitades (en paralelo)
     todos_comps = []
     for lado, etq in lados:
         base = region & ((lado_cara == lado) if op.particion else True)
@@ -584,22 +586,25 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         # mayor a la menor), esta vez admitiendo darts; menos piezas sueltas en los nudos
         a_abs = getattr(op, "area_absorber", 0.0)
         if a_abs > 0:
+            import time
+            fin_abs = time.monotonic() + getattr(op, "tiempo_absorber", 900.0)
             hecho = True
-            while hecho:
+            while hecho and time.monotonic() < fin_abs:
                 hecho = False
                 for k in sorted(range(len(finales)), key=lambda k: finales[k][1]["area"]):
-                    if finales[k][1]["area"] >= a_abs:
+                    if finales[k][1]["area"] >= a_abs or time.monotonic() > fin_abs:
                         break
                     ck = finales[k][0]
                     vecinos = [j for j in range(len(finales)) if j != k and G[ck][:, finales[j][0]].nnz > 0]
                     vecinos.sort(key=lambda j: -G[ck][:, finales[j][0]].nnz)
-                    for j in vecinos[:3]:
-                        clave = ("abs", int(ck.min()), len(ck), int(finales[j][0].min()), len(finales[j][0]))
+                    # primero sin darts con las tres vecinas de borde más largo; con darts sólo la primera
+                    for j, con_d in [(j, False) for j in vecinos[:3]] + [(j, True) for j in vecinos[:1]]:
+                        clave = ("abs", con_d, int(ck.min()), len(ck), int(finales[j][0].min()), len(finales[j][0]))
                         if clave in probados:
                             continue
                         probados.add(clave)
                         union = np.r_[ck, finales[j][0]]
-                        r_u = resolver(union, lado, permitir_darts=True)
+                        r_u = resolver(union, lado, permitir_darts=con_d)
                         if r_u["ok"] and len(r_u["patrones"]) <= max(len(finales[k][1].get("patrones", [])),
                                                                      len(finales[j][1].get("patrones", []))):
                             if progreso:
