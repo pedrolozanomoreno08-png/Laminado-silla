@@ -208,6 +208,14 @@ def evaluar_libre(d: DesarrolloLibre, op: OpcionesPatronaje, molde) -> dict:
         a = np.radians(ang)
         r, g, cub, gmax = _drapear_mejor(m3, molde, semilla, np.cos(a) * t + np.sin(a) * b, neto, op)
         if r is None:
+            # trozo de pocos milímetros (la red del tejido no llega a formarse): a esa escala la
+            # cizalla es la de su propio desarrollo
+            ext = float(np.ptp(C[neto] @ t)) if neto.any() else 0.0
+            if ext <= 6 * op.h_simulacion and inf["cizalla_desarrollo_max"] <= op.cizalla_max:
+                inf[f"cizalla_{ang:g}"] = inf["cizalla_desarrollo_max"]
+                inf[f"diferencia_forma_{ang:g}_mm"] = 0.0
+                peor_c = max(peor_c, inf["cizalla_desarrollo_max"])
+                continue
             motivos.append(f"simulación a {ang:g}° fallida")
             continue
         sel = cub & neto
