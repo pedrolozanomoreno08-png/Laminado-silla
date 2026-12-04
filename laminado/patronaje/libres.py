@@ -476,8 +476,17 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         masa_sub = inf.pop("_masa_caras")
         base_inf = dict(inf, caras_netas=caras)
         res["respaldo"] = ("", d.X, sub, neto_sub, dict(base_inf, fabricable=False))
-        if inf["fabricable"]:
+        uvs_ok = len(uvs) > 1 and all(v is not None and np.isfinite(v).all() for v in uvs.values())
+        if inf["fabricable"] and not (uvs_ok and inf.get("diferencia_forma_max_mm", 0.0) > op.tolerancia_forma):
             res.update(ok=True, patrones=[("", d.X, sub, neto_sub, base_inf)])
+            return res
+        if inf["fabricable"]:
+            # fabricable, pero la forma cambia más que la tolerancia según la orientación del tejido:
+            # un patrón exacto (el de la simulación) para cada orientación
+            res.update(ok=True, patrones=[
+                (f"-{o:g}°", X, sub, neto_sub,
+                 dict(base_inf, orientacion=o, motivos=["patrón distinto para cada orientación"]))
+                for o, X in uvs.items()])
             return res
         if inf["solo_forma"] and all(v is not None and np.isfinite(v).all() for v in uvs.values()):
             res.update(ok=True, patrones=[
