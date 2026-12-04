@@ -57,6 +57,13 @@ ansys-mapdl-reader (opcional, .rst), pytest, pyinstaller.
   tubo entero) y corta por la mediana de la deformación; variantes por orientación si sólo falla la forma.
   `libres.py` uniones/resto (desarrollo por aristas, corte por planos, contorno suavizado) y
   `patronar_molde`. `salidas.py` DXF, Excel/CSV de precisión y PDF. Cono: arco a 0,05 mm del analítico.
+  **Estilo taller** (por defecto, referencia BE CARBON): tubos envolventes (`particion_tubos=False`, costura con
+  solape `margen`), cada nudo = componente sin cubrir entera asignada por voto a su zona, con brazos de
+  `solape_union`=30 mm sobre los tubos y partida en las dos conchas; solape 20 mm entre piezas de unión; la
+  diferencia de forma en uniones sólo se informa (`forma_en_uniones=False`). Detalles no laminables
+  (`bordes_de_recorte`: bordes con radio <4 mm y resaltes con curvatura gaussiana concentrada) se excluyen.
+  Cuadro del usuario (STEP MDGRZ): tubos = 11 patrones fabricables (cizalla máx. 27°); versiones v1…v9 en
+  `/home/claude/modelo_usuario/trabajo/` (scripts de ejecución por zonas reanudables en el scratchpad).
 - Piezas grandes y planas: red limitada a ~200 000 nodos donde la curvatura lo permite (en class40
   la cizalla pico local baja de 27° a 20°; el área sobre aviso sigue en ~0 %).
 
