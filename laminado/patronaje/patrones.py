@@ -45,6 +45,7 @@ class OpcionesPatronaje:
     #                                      patrón exacto para cada orientación (menos piezas)
     paso_eje: float = 4.0                # mm entre secciones al seguir el eje
     h_simulacion: float = 2.5            # mm: celda de la red del tejido en la comprobación
+    area_absorber: float = 1500.0        # mm²: piezas de unión menores se intentan unir a una vecina
 
 
 @dataclass

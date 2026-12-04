@@ -580,6 +580,36 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                         break
                 if cambiado:
                     break
+        # absorción de piezas pequeñas: cada una se intenta unir a cualquiera de sus vecinas (de la
+        # mayor a la menor), esta vez admitiendo darts; menos piezas sueltas en los nudos
+        a_abs = getattr(op, "area_absorber", 0.0)
+        if a_abs > 0:
+            hecho = True
+            while hecho:
+                hecho = False
+                for k in sorted(range(len(finales)), key=lambda k: finales[k][1]["area"]):
+                    if finales[k][1]["area"] >= a_abs:
+                        break
+                    ck = finales[k][0]
+                    vecinos = [j for j in range(len(finales)) if j != k and G[ck][:, finales[j][0]].nnz > 0]
+                    vecinos.sort(key=lambda j: -G[ck][:, finales[j][0]].nnz)
+                    for j in vecinos[:3]:
+                        clave = ("abs", int(ck.min()), len(ck), int(finales[j][0].min()), len(finales[j][0]))
+                        if clave in probados:
+                            continue
+                        probados.add(clave)
+                        union = np.r_[ck, finales[j][0]]
+                        r_u = resolver(union, lado, permitir_darts=True)
+                        if r_u["ok"] and len(r_u["patrones"]) <= max(len(finales[k][1].get("patrones", [])),
+                                                                     len(finales[j][1].get("patrones", []))):
+                            if progreso:
+                                progreso(f"{nombre} {etq}: absorbida una pieza de {finales[k][1]['area']:.0f} mm² "
+                                         f"(queda una de {r_u['area']:.0f} mm²)")
+                            finales = [f for i_, f in enumerate(finales) if i_ not in (k, j)] + [(union, r_u)]
+                            hecho = True
+                            break
+                    if hecho:
+                        break
         finales.sort(key=lambda f: -f[1]["area"])
         for k_pat, (caras, res) in enumerate(finales, k0):
             nom = f"{nombre}-{etq}{k_pat}" if etq else f"{nombre}-{k_pat}"
