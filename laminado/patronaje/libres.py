@@ -252,6 +252,34 @@ def evaluar_libre(d: DesarrolloLibre, op: OpcionesPatronaje, molde) -> dict:
     inf["deformacion_max_%"] = float(100 * max(abs(s1[neto].max() - 1), abs(1 - s2[neto].min())))
     inf["cizalla_desarrollo_max"] = float(ciz[neto].max())
     inf["_masa_caras"] = (np.abs(s1 - 1) + np.abs(1 - s2)) * m3.face_areas
+    if getattr(op, "solo_desarrollo", False):
+        # criterio geométrico (como un «flat wrap» de ACP o el patronaje de taller clásico): el
+        # patrón es el desarrollo; vale si no se solapa y su deformación (lo que el laminador debe
+        # estirar o encoger y cizallar a mano) está dentro de los límites, en el 98 % del área
+        Fx = d.X[m3.F]
+        orient = ((Fx[:, 1, 0] - Fx[:, 0, 0]) * (Fx[:, 2, 1] - Fx[:, 0, 1])
+                  - (Fx[:, 1, 1] - Fx[:, 0, 1]) * (Fx[:, 2, 0] - Fx[:, 0, 0]))
+        A = m3.face_areas
+
+        def p98(v, m):
+            if not m.any():
+                return 0.0
+            o = np.argsort(v[m])
+            c = np.cumsum(A[m][o]) / A[m].sum()
+            return float(v[m][o][min(np.searchsorted(c, 0.98), len(o) - 1)])
+        eps = np.maximum(np.abs(s1 - 1), np.abs(1 - s2))
+        e98, c98 = 100 * p98(eps, neto), p98(ciz, neto)
+        volteo = float(100 * A[orient < 0].sum() / A.sum())
+        motivos = []
+        if c98 > op.cizalla_max:
+            motivos.append(f"cizalla del desarrollo {c98:.1f}° (máx {op.cizalla_max:g}°)")
+        if e98 > getattr(op, "deformacion_max", 5.0):
+            motivos.append(f"deformación del desarrollo {e98:.1f} % (máx {op.deformacion_max:g} %)")
+        if volteo > 0.5:
+            motivos.append(f"el desarrollo se solapa consigo mismo ({volteo:.1f} %)")
+        inf.update(cizalla_max=c98, deformacion_98_pct=e98, diferencia_forma_max_mm=0.0, solapado_pct=volteo,
+                   solo_forma=False, fabricable=not motivos, motivos=motivos)
+        return inf
     C = m3.face_centroids
     cn = (C[neto] * m3.face_areas[neto, None]).sum(0) / m3.face_areas[neto].sum()
     f0 = np.nonzero(neto)[0][np.argmin(np.linalg.norm(C[neto] - cn, axis=1))]
@@ -524,7 +552,8 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         # trozo grande y muy plegado: los darts no bastan (y cuestan mucho); se divide antes
         sin_arreglo = res["area"] > 4000.0 and inf.get("cizalla_max", 0.0) > 60.0
         con_darts = (probar_darts(sub, neto_sub, op, molde, masa_sub)
-                     if permitir_darts and not sin_arreglo else None)
+                     if permitir_darts and not sin_arreglo
+                     and not getattr(op, "solo_desarrollo", False) else None)
         if con_darts is not None:
             res_d, n_d, peor = con_darts
             pats = []

@@ -51,6 +51,8 @@ class OpcionesPatronaje:
     variantes_orientacion: bool = True   # False: un único patrón por pieza (la forma por orientación sólo se informa)
     radio_contorno: float = 5.0          # mm: radio mínimo del contorno de corte (limpieza de dientes y astillas)
     cache_resolver: str | None = None    # carpeta: resultados intermedios en disco (cálculo reanudable)
+    solo_desarrollo: bool = False        # uniones: criterio geométrico del desarrollo, sin simular el tejido
+    deformacion_max: float = 5.0         # %: estiramiento/encogimiento admisible del desarrollo (solo_desarrollo)
 
 
 def estilo_referencia(**cambios) -> "OpcionesPatronaje":
