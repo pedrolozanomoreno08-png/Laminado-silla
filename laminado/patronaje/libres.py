@@ -439,7 +439,10 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                  dict(base_inf, fabricable=True, orientacion=o,
                       motivos=["patrón distinto para cada orientación"])) for o, X in uvs.items()])
             return res
-        con_darts = probar_darts(sub, neto_sub, op, molde, masa_sub) if permitir_darts else None
+        # trozo grande y muy plegado: los darts no bastan (y cuestan mucho); se divide antes
+        sin_arreglo = res["area"] > 4000.0 and inf.get("cizalla_max", 0.0) > 60.0
+        con_darts = (probar_darts(sub, neto_sub, op, molde, masa_sub)
+                     if permitir_darts and not sin_arreglo else None)
         if con_darts is not None:
             res_d, n_d, peor = con_darts
             pats = []
