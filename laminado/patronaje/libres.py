@@ -437,7 +437,33 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         todos_comps += [(lado, etq, sub_idx[lab == k]) for k in range(n)]
     a_min = op.longitud_min ** 2
 
+    cache_dir = getattr(op, "cache_resolver", None)
+
     def resolver(caras, lado, permitir_darts=True):
+        """Con ``op.cache_resolver`` (carpeta) cada resultado se guarda en disco y un cálculo
+        interrumpido continúa donde se quedó."""
+        if not cache_dir:
+            return _resolver(caras, lado, permitir_darts)
+        import hashlib
+        import os
+        import pickle
+        h = hashlib.sha1(np.sort(np.asarray(caras)).astype(np.int64).tobytes()
+                         + f"{nombre}|{lado}|{permitir_darts}".encode()).hexdigest()
+        ruta = os.path.join(cache_dir, h + ".pkl")
+        if os.path.exists(ruta):
+            try:
+                with open(ruta, "rb") as fh:
+                    return pickle.load(fh)
+            except Exception:
+                pass
+        res = _resolver(caras, lado, permitir_darts)
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(ruta + ".tmp", "wb") as fh:
+            pickle.dump(res, fh)
+        os.replace(ruta + ".tmp", ruta)
+        return res
+
+    def _resolver(caras, lado, permitir_darts=True):
         """Intenta cubrir las caras con un patrón fabricable. Devuelve un dict con 'ok' y, si se
         consigue, 'patrones' = [(sufijo, X (nv,2), malla, neto_sub, inf)]."""
         neto = np.zeros(M.nf, bool)

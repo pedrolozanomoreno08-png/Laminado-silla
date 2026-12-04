@@ -50,6 +50,7 @@ class OpcionesPatronaje:
     solo_lado: str | None = None         # "I"/"D": uniones de una sola mitad del molde (cálculo en paralelo)
     variantes_orientacion: bool = True   # False: un único patrón por pieza (la forma por orientación sólo se informa)
     radio_contorno: float = 5.0          # mm: radio mínimo del contorno de corte (limpieza de dientes y astillas)
+    cache_resolver: str | None = None    # carpeta: resultados intermedios en disco (cálculo reanudable)
 
 
 def estilo_referencia(**cambios) -> "OpcionesPatronaje":
