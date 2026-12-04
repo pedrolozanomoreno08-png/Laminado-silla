@@ -250,7 +250,7 @@ def evaluar_libre(d: DesarrolloLibre, op: OpcionesPatronaje, molde) -> dict:
         peor_c, peor_f = max(peor_c, gmax), max(peor_f, dif)
         if gmax > op.cizalla_max:
             motivos.append(f"cizalla {gmax:.1f}° a {ang:g}° (máx {op.cizalla_max:g}°)")
-        if dif > op.tolerancia_forma:
+        if dif > op.tolerancia_forma and getattr(op, "forma_en_uniones", True):
             motivos.append(f"forma distinta según se drapee: {dif:.2f} mm a {ang:g}° "
                            f"(tolerancia {op.tolerancia_forma:g} mm)")
         if 100 - cubp > 5.0:
@@ -398,8 +398,10 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         consigue, 'patrones' = [(sufijo, X (nv,2), malla, neto_sub, inf)]."""
         neto = np.zeros(M.nf, bool)
         neto[caras] = True
-        dist = _distancia_desde(G, neto, max(op.solape / 2, op.margen_particion, 8.0) + 1.0)
-        ext = neto | ((dist <= op.solape / 2) & ((lado_cara == lado) | (not op.particion)))
+        dist = _distancia_desde(G, neto, max(getattr(op, "solape_entre_uniones", op.solape) / 2,
+                                             op.margen_particion, 8.0) + 1.0)
+        s_u = getattr(op, "solape_entre_uniones", op.solape) / 2
+        ext = neto | ((dist <= s_u) & ((lado_cara == lado) | (not op.particion)))
         if op.particion:
             ext |= (dist <= op.margen_particion) & (lado_cara != lado)
         if recorte is not None:

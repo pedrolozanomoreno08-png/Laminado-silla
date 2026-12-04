@@ -27,6 +27,9 @@ class OpcionesPatronaje:
     particion_tubos: bool = False        # tubos: False = patrón envolvente (toda la vuelta, como en
     #                                      taller); True = un patrón por mitad del molde
     solape_union: float = 30.0           # mm que los patrones de unión entran sobre los tubos (brazos)
+    solape_entre_uniones: float = 20.0   # mm de solape entre dos piezas de una misma unión
+    forma_en_uniones: bool = False       # uniones: la diferencia de forma con el tejido simulado sólo
+    #                                      se informa (la absorben brazos y solapes); True = criterio
     paso_secciones: float = 2.0          # mm entre secciones
     paso_ancho: float = 2.0              # mm entre puntos de la rejilla a lo ancho
     solape: float = 10.0                 # mm de solape entre trozos consecutivos del mismo tubo
