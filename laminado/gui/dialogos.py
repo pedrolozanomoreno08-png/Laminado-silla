@@ -130,9 +130,13 @@ class DialogoPatronaje(QtWidgets.QDialog):
         for t, v in (("X", (1, 0, 0)), ("Y", (0, 1, 0)), ("Z", (0, 0, 1))):
             self.apertura.addItem(f"Eje {t}", v)
         f.addRow("Apertura del molde", self.apertura)
-        self.particion = QtWidgets.QCheckBox("Un patrón por cada mitad del molde (molde de dos conchas)")
+        self.particion = QtWidgets.QCheckBox("Uniones: un patrón por cada mitad del molde (dos conchas)")
         self.particion.setChecked(True)
         f.addRow("", self.particion)
+        self.envolvente = QtWidgets.QCheckBox("Tubos: patrón envolvente (toda la vuelta, como en taller)")
+        self.envolvente.setChecked(True)
+        self.envolvente.setToolTip("Desmarcado: un patrón por cada mitad del molde también en los tubos")
+        f.addRow("", self.envolvente)
 
         def caja(v, lo, hi, suf=" mm", dec=1):
             s = QtWidgets.QDoubleSpinBox()
@@ -145,6 +149,9 @@ class DialogoPatronaje(QtWidgets.QDialog):
         f.addRow("Distancia entre secciones", self.paso)
         self.solape = caja(10.0, 0, 100)
         f.addRow("Solape entre patrones", self.solape)
+        self.brazos = caja(30.0, 0, 200)
+        self.brazos.setToolTip("Cuánto entran las piezas de unión sobre los tubos (brazos)")
+        f.addRow("Brazos de las uniones sobre los tubos", self.brazos)
         self.margen = caja(10.0, 0, 100)
         self.margen.setToolTip("Tejido que pasa a la otra mitad del molde en la línea de partición")
         f.addRow("Vuelta en la línea de partición", self.margen)
@@ -155,7 +162,7 @@ class DialogoPatronaje(QtWidgets.QDialog):
         self.ori.setToolTip("Cada patrón debe poder colocarse con el tejido a estas orientaciones respecto al "
                             "eje del tubo (±45 es simétrico: basta con 45)")
         f.addRow("Orientaciones a comprobar (°)", self.ori)
-        self.tol = caja(1.0, 0.1, 20, dec=2)
+        self.tol = caja(3.0, 0.1, 20, dec=2)
         f.addRow("Tolerancia de forma", self.tol)
         self.lmin = caja(15.0, 5, 1000)
         f.addRow("Largo mínimo de un patrón", self.lmin)
@@ -190,6 +197,8 @@ class DialogoPatronaje(QtWidgets.QDialog):
             return None
         mat = self.p.materiales[self.mat.currentText()]
         op = OpcionesPatronaje(apertura=self.apertura.currentData(), particion=self.particion.isChecked(),
+                               particion_tubos=not self.envolvente.isChecked(),
+                               solape_union=self.brazos.value(),
                                paso_secciones=self.paso.value(), solape=self.solape.value(),
                                margen_particion=self.margen.value(), orientaciones=oris or (0.0,),
                                cizalla_max=mat.cizalla_limite, tolerancia_forma=self.tol.value(),

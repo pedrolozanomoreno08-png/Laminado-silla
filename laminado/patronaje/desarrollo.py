@@ -141,7 +141,9 @@ def medias_secciones(m: TriMesh, eje: Eje, estaciones, apertura, lado: int, n_pu
                 u_ini, largo, invertir = u_min, largo_f, False
             else:                      # el otro arco (de u_max a u_min); se invierte para que
                 u_ini, largo, invertir = u_max, Ltot - largo_f, True   # j = 0 quede en −e
-        mg = min(margen, 0.45 * (Ltot - largo)) if particion else 0.0
+        # partido: vuelta sobre la otra mitad a cada lado; envolvente: solape de la costura (la
+        # mitad del margen a cada extremo, ``margen`` mm de tela doble en la costura)
+        mg = min(margen, 0.45 * (Ltot - largo)) if particion else 0.5 * margen
         uu = np.linspace(u_ini - mg, u_ini + largo + mg, n_puntos)
         X, NN = _interp_cerrada(P, Nn, u_acum, Ltot, uu)
         if invertir:

@@ -404,6 +404,10 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
             ext |= (dist <= op.margen_particion) & (lado_cara != lado)
         if recorte is not None:
             ext |= recorte & (dist <= 8.0)          # hasta el borde de la pieza (se recorta)
+        if ya_cubierto is not None and op.solape_union > op.solape / 2:
+            # brazos: la pieza de unión entra ``solape_union`` mm sobre los tubos (misma mitad)
+            d_b = _distancia_desde(G, neto, op.solape_union + 1.0)
+            ext |= (d_b <= op.solape_union) & ya_cubierto & ((lado_cara == lado) | (not op.particion))
         ie = np.nonzero(ext)[0]
         nc, lc = connected_components(G[ie][:, ie], directed=False)
         ext[:] = False
@@ -706,18 +710,22 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
         progreso(f"Bordes de recorte y aristas vivas (sin patrón propio): {M.face_areas[recorte].sum():.0f} mm²")
     nombres = dict(zonas_libres or {})
     molde = Consultor(M)
-    asignado = np.zeros(M.nf, bool)
+    # cada trozo conexo de lo que no cubren los tubos va entero a la unión con la que más se solapa
+    # (una unión = todo lo que rodea al nudo, no fragmentos por límites de zona)
+    regiones = {n: np.zeros(M.nf, bool) for n in list(nombres) + ["RESTO"]}
+    if resto.any():
+        idx = np.nonzero(resto)[0]
+        n_c, lab = connected_components(G[idx][:, idx], directed=False)
+        for k in range(n_c):
+            comp = idx[lab == k]
+            votos = {n: int(c[comp].sum()) for n, c in nombres.items()}
+            mejor = max(votos, key=votos.get) if votos and max(votos.values()) > 0 else "RESTO"
+            regiones[mejor][comp] = True
     # ``procesar``: sólo estas zonas (para repartir el cálculo en varios procesos); la asignación
     # de caras a zonas es la misma en todos
-    for nombre, caras in nombres.items():
-        reg = resto & caras & ~asignado
-        if reg.any():
-            if procesar is None or nombre in procesar:
-                todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte, corte_tubos)
-            asignado |= reg
-    reg = resto & ~asignado
-    if reg.any() and (procesar is None or "RESTO" in procesar):
-        todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G, recorte, corte_tubos)
+    for nombre, reg in regiones.items():
+        if reg.any() and (procesar is None or nombre in procesar):
+            todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte, corte_tubos)
     if procesar is None:
         todos = quitar_redundantes(M, todos, progreso=progreso)
     # nombres únicos (son también los nombres de los DXF)

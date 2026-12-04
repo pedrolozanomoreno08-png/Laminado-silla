@@ -61,11 +61,24 @@ def test_cono_desarrollo_exacto():
     assert d.residuo_max < 0.01
 
 
-def test_cilindro_un_patron_por_mitad():
-    """Un tubo recto: un único patrón por mitad, rectangular, fabricable y de la medida exacta."""
+def test_cilindro_envolvente():
+    """Por defecto (como en taller) un tubo recto es un único patrón que envuelve toda la vuelta:
+    ancho = perímetro + solape de la costura, largo = el del tubo."""
     m = tubo(20, 20, 160, h=2.0)
     pats = patrones_tubo(m, "T", OpcionesPatronaje(apertura=(0, 0, 1), orientaciones=(0.0, 45.0),
                                                    h_simulacion=3.0))
+    assert len(pats) == 1 and pats[0].fabricable, [p.informe["motivos"] for p in pats]
+    nt = int(np.ceil(2 * np.pi * 20 / 2.0))
+    perimetro = 2 * nt * 20 * np.sin(np.pi / nt)
+    assert abs(np.ptp(pats[0].contorno_neto[:, 1]) - perimetro) < 0.2
+    assert abs(np.ptp(pats[0].contorno_corte[:, 1]) - (perimetro + 10.0)) < 0.3
+
+
+def test_cilindro_un_patron_por_mitad():
+    """Con partición: un único patrón por mitad, rectangular, fabricable y de la medida exacta."""
+    m = tubo(20, 20, 160, h=2.0)
+    pats = patrones_tubo(m, "T", OpcionesPatronaje(apertura=(0, 0, 1), orientaciones=(0.0, 45.0),
+                                                   h_simulacion=3.0, particion_tubos=True))
     assert [p.lado for p in pats] == ["I", "D"]
     for p in pats:
         assert p.fabricable, p.informe["motivos"]

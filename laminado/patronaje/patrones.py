@@ -23,14 +23,17 @@ from .secciones import Eje, seguir_eje
 @dataclass
 class OpcionesPatronaje:
     apertura: tuple | None = None        # dirección de apertura del molde (None: automática)
-    particion: bool = True               # True: un patrón por mitad del molde; False: envolvente
+    particion: bool = True               # uniones: un patrón por mitad del molde
+    particion_tubos: bool = False        # tubos: False = patrón envolvente (toda la vuelta, como en
+    #                                      taller); True = un patrón por mitad del molde
+    solape_union: float = 30.0           # mm que los patrones de unión entran sobre los tubos (brazos)
     paso_secciones: float = 2.0          # mm entre secciones
     paso_ancho: float = 2.0              # mm entre puntos de la rejilla a lo ancho
     solape: float = 10.0                 # mm de solape entre trozos consecutivos del mismo tubo
     margen_particion: float = 10.0       # mm de vuelta sobre la otra mitad del molde
     orientaciones: tuple = (0.0, 45.0)   # orientaciones del tejido que deben ser fabricables
     cizalla_max: float = 35.0            # grados (límite del material: por encima, «rojo»)
-    tolerancia_forma: float = 1.0        # mm: diferencia máx. patrón por secciones / simulación
+    tolerancia_forma: float = 3.0        # mm: diferencia máx. patrón por secciones / simulación
     longitud_min: float = 15.0           # mm: trozo más corto admisible (por cizalla)
     longitud_min_remate: float = 10.0    # mm: remates de uniones (sin otra solución) aún más pequeños
     longitud_min_forma: float = 80.0     # mm: por debajo, si sólo falla la forma, no se corta más:
@@ -221,18 +224,18 @@ def patrones_tubo(m: TriMesh, zona: str, op: OpcionesPatronaje, eje: Eje | None 
     ss = np.linspace(0.0, L, n_est)                    # estaciones equiespaciadas, la última en L
     from ..geom.consulta import Consultor
     molde = Consultor(m)
-    lados = [(-1, "I"), (+1, "D")] if op.particion else [(-1, "")]
+    pt = op.particion_tubos
+    lados = [(-1, "I"), (+1, "D")] if pt else [(-1, "")]
     out = []
     for lado, etiqueta in lados:
         # ancho de rejilla: el de la media sección más ancha
         prueba = medias_secciones(m, eje, ss[:: max(1, len(ss) // 12)], a, lado, 8,
-                                  op.margen_particion, radio, op.particion)
+                                  op.margen_particion, radio, pt)
         if not prueba:
             continue
         ancho = max(f.longitud for f in prueba)
         n_puntos = max(9, int(np.ceil(ancho / op.paso_ancho)) + 1)
-        filas = medias_secciones(m, eje, ss, a, lado, n_puntos, op.margen_particion, radio,
-                                 op.particion)
+        filas = medias_secciones(m, eje, ss, a, lado, n_puntos, op.margen_particion, radio, pt)
         # continuidad del perímetro: una sección que se aparta de sus vecinas (otra parte de la
         # pieza que entra en el plano de corte) no es del tubo
         per = np.array([f.seccion_total for f in filas])
