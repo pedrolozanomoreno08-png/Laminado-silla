@@ -437,12 +437,9 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         partes = _dividir(caras, proy < corte, G, Af, max(50.0, 0.15 * a_min))
         return partes if len(partes) >= 2 else None
 
-    out = []
-    for lado, etq in lados:
-        base = region & ((lado_cara == lado) if op.particion else True)
-        comps = [c for (l_, e_, c) in todos_comps if l_ == lado
-                 and not (ya_cubierto is not None and ya_cubierto[c].all())]
-        comps.sort(key=lambda c: -Af[c].sum())
+    def procesar(lado, etq, comps, k0):
+        out = []
+        comps = sorted(comps, key=lambda c: -Af[c].sum())
         finales = []                                   # [(caras, resultado)]
         pendientes = list(comps)
         while pendientes:
@@ -486,7 +483,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                 if cambiado:
                     break
         finales.sort(key=lambda f: -f[1]["area"])
-        for k_pat, (caras, res) in enumerate(finales, 1):
+        for k_pat, (caras, res) in enumerate(finales, k0):
             nom = f"{nombre}-{etq}{k_pat}" if etq else f"{nombre}-{k_pat}"
             patrones = res.get("patrones") or []
             if not res["ok"]:
@@ -504,6 +501,38 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                 dd = DesarrolloLibre(malla, X, neto_sub, inf.get("residuo_max_mm", 0.0), 0.0)
                 out.append(Patron(nom + suf, nombre, etq, 0.0, res["extension"], cc, cn, ejeplano, dd,
                                   dict(inf, area_3d_mm2=res["area"])))
+        return out
+
+    # 1) trozos grandes de las dos mitades; 2) restos pequeños sólo si la tela ya cortada (tubos y
+    # trozos grandes) no los cubre — un resto pequeño casi siempre queda bajo un solape o una vuelta
+    cub = np.zeros(M.nf, bool) if ya_cubierto is None else ya_cubierto.copy()
+    pend = [(l_, e_, c) for (l_, e_, c) in todos_comps if not cub[c].all()]
+    grandes_c = [x for x in pend if Af[x[2]].sum() >= a_min]
+    peques_c = [x for x in pend if Af[x[2]].sum() < a_min]
+    out = []
+    cuenta = {}
+    for lado, etq in lados:
+        cs = [c for (l_, e_, c) in grandes_c if l_ == lado]
+        if cs:
+            nuevos = procesar(lado, etq, cs, 1)
+            cuenta[lado] = len({q.nombre.split("-°")[0] for q in nuevos})
+            out += nuevos
+    if peques_c:
+        cub |= cobertura_corte(M, out)
+        for lado, etq in lados:
+            cs = []
+            for (l_, e_, c) in peques_c:
+                if l_ != lado:
+                    continue
+                falta = c[~cub[c]]
+                if len(falta) == 0 or Af[falta].sum() < 1.0:
+                    continue
+                n_, lab_ = connected_components(G[falta][:, falta], directed=False)
+                cs += [falta[lab_ == k] for k in range(n_)]
+            if cs:
+                if progreso:
+                    progreso(f"{nombre} {etq}: {len(cs)} resto(s) pequeño(s) sin cubrir")
+                out += procesar(lado, etq, cs, 1 + cuenta.get(lado, 0) + 50)
     return out
 
 
