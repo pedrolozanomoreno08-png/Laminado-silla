@@ -540,6 +540,36 @@ def cobertura_corte(M: TriMesh, patrones: list[Patron], tol: float = 1.6) -> np.
     return np.isfinite(d)
 
 
+def quitar_redundantes(M: TriMesh, patrones: list[Patron], area_max: float = 400.0,
+                       progreso=None) -> list[Patron]:
+    """Quita los patrones pequeños (zona neta < ``area_max`` mm²) cuya zona neta ya queda entera bajo
+    la tela cortada de los demás (solapes y vueltas de partición de las piezas vecinas)."""
+    from scipy.spatial import cKDTree
+
+    def pieza(p):
+        return p.nombre.rsplit("-", 1)[0] if p.nombre.endswith("°") else p.nombre
+
+    grupos = {}
+    for p in patrones:
+        grupos.setdefault(pieza(p), []).append(p)
+    nubes = {k: np.vstack([g[0].desarrollo.malla3d.V, g[0].desarrollo.malla3d.face_centroids])
+             for k, g in grupos.items()}
+    netos = {k: superficie_neta(g[0]) for k, g in grupos.items()}
+    candidatos = sorted([k for k in grupos if netos[k].area < area_max], key=lambda k: netos[k].area)
+    quitados = set()
+    for k in candidatos:
+        otros = [nubes[j] for j in grupos if j != k and j not in quitados]
+        if not otros:
+            continue
+        P = np.vstack([netos[k].V, netos[k].face_centroids])
+        d, _ = cKDTree(np.vstack(otros)).query(P, distance_upper_bound=1.6)
+        if np.isfinite(d).all():
+            quitados.add(k)
+            if progreso:
+                progreso(f"{k}: sobra (su zona ya la cubren las piezas vecinas)")
+    return [p for p in patrones if pieza(p) not in quitados]
+
+
 def cobertura_tubos(M: TriMesh, patrones: list[Patron], tol: float = 1.6) -> np.ndarray:
     """Caras del molde cubiertas por la zona neta de los patrones de tubo."""
     from scipy.spatial import cKDTree
@@ -612,6 +642,8 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     reg = resto & ~asignado
     if reg.any() and (procesar is None or "RESTO" in procesar):
         todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G, recorte, corte_tubos)
+    if procesar is None:
+        todos = quitar_redundantes(M, todos, progreso=progreso)
     # nombres únicos (son también los nombres de los DXF)
     vistos = {}
     for p in todos:
