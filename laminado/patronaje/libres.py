@@ -655,6 +655,13 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
             out += nuevos
     if peques_c:
         cub |= cobertura_corte(M, out)
+        if op.particion and getattr(op, "solo_lado", None) in ("I", "D"):
+            # la otra mitad se calcula aparte: su vuelta de partición (``margen_particion``) tapará
+            # las astillas de esta mitad pegadas a la línea de partición
+            otra = region & (lado_cara != lados[0][0])
+            if otra.any():
+                d_o = _distancia_desde(G, otra, op.margen_particion + 1.0)
+                cub |= region & (d_o <= 0.8 * op.margen_particion)
         for lado, etq in lados:
             cs = []
             for (l_, e_, c) in peques_c:
