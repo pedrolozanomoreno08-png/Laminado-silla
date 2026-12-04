@@ -477,6 +477,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         base_inf = dict(inf, caras_netas=caras)
         res["respaldo"] = ("", d.X, sub, neto_sub, dict(base_inf, fabricable=False))
         uvs_ok = len(uvs) > 1 and all(v is not None and np.isfinite(v).all() for v in uvs.values())
+        uvs_ok = uvs_ok and getattr(op, "variantes_orientacion", True)
         if inf["fabricable"] and not (uvs_ok and inf.get("diferencia_forma_max_mm", 0.0) > op.tolerancia_forma):
             res.update(ok=True, patrones=[("", d.X, sub, neto_sub, base_inf)])
             return res
@@ -638,7 +639,7 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
                 X = X - X.min(0)
                 cc = contorno_suave(_contorno_caras(X, malla.F, np.arange(malla.nf)), sigma=0.8)
                 cn = contorno_suave(_contorno_caras(X, malla.F, np.nonzero(neto_sub)[0]), sigma=0.8)
-                cc, cn = contorno_de_taller(cc, cn, radio=min(5.0, 0.5 * op.solape),
+                cc, cn = contorno_de_taller(cc, cn, radio=getattr(op, "radio_contorno", 5.0),
                                             holgura=min(3.0, 0.3 * op.solape),
                                             radio_cierre=1.5 if inf.get("darts", 0) else None)
                 c0 = cn.mean(0)

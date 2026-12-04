@@ -48,6 +48,19 @@ class OpcionesPatronaje:
     area_absorber: float = 1500.0        # mm²: piezas de unión menores se intentan unir a una vecina
     tiempo_absorber: float = 900.0       # s como máximo en esa absorción por cada mitad de una zona
     solo_lado: str | None = None         # "I"/"D": uniones de una sola mitad del molde (cálculo en paralelo)
+    variantes_orientacion: bool = True   # False: un único patrón por pieza (la forma por orientación sólo se informa)
+    radio_contorno: float = 5.0          # mm: radio mínimo del contorno de corte (limpieza de dientes y astillas)
+
+
+def estilo_referencia(**cambios) -> "OpcionesPatronaje":
+    """Opciones al estilo de un patronaje de taller clásico (p. ej. BE CARBON): cada nudo en una pieza
+    grande que abraza las dos conchas con brazos sobre los tubos, tubos envolventes, un patrón por
+    pieza y contornos limpios; se admite más cizalla (el laminador asienta el tejido a mano)."""
+    base = dict(particion=False, particion_tubos=False, solape_union=40.0, solape_entre_uniones=20.0,
+                cizalla_max=50.0, forma_en_uniones=False, variantes_orientacion=False,
+                longitud_min=40.0, area_absorber=4000.0, radio_contorno=8.0)
+    base.update(cambios)
+    return OpcionesPatronaje(**base)
 
 
 @dataclass
