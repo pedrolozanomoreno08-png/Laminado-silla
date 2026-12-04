@@ -64,6 +64,10 @@ ansys-mapdl-reader (opcional, .rst), pytest, pyinstaller.
   (`bordes_de_recorte`: bordes con radio <4 mm y resaltes con curvatura gaussiana concentrada) se excluyen.
   Cuadro del usuario (STEP MDGRZ): tubos = 11 patrones fabricables (cizalla máx. 27°); versiones v1…v9 en
   `/home/claude/modelo_usuario/trabajo/` (scripts de ejecución por zonas reanudables en el scratchpad).
+  **Estilo referencia** (v13, el que pidió el usuario): `solo_desarrollo=True` — la pieza es el desarrollo
+  geométrico (tipo flat wrap de ACP), sólo se divide si el desarrollo se solapa; deformación y cizalla del
+  desarrollo se informan (p98), no se rechazan. Nudos: una pieza grande por mitad con brazos de 40 mm. Cuadro:
+  71 piezas (v10b, con simulación del tejido ≤35°: 97 piezas). `cache_resolver` = cálculo reanudable.
 - Piezas grandes y planas: red limitada a ~200 000 nodos donde la curvatura lo permite (en class40
   la cizalla pico local baja de 27° a 20°; el área sobre aviso sigue en ~0 %).
 
