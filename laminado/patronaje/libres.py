@@ -446,7 +446,27 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
             res.update(ok=True, patrones=pats)
         return res
 
+    # grafo de caras sin cruzar aristas marcadas (> 35°): separa caras de una placa de su canto
+    ef_ = M.edge_faces
+    ok_ = ef_[:, 1] >= 0
+    Nf_ = M.face_normals
+    suave = ok_.copy()
+    suave[ok_] = (Nf_[ef_[ok_, 0]] * Nf_[ef_[ok_, 1]]).sum(1) > np.cos(np.radians(35.0))
+    G_suave = sp.coo_matrix((np.ones(suave.sum()), (ef_[suave, 0], ef_[suave, 1])), shape=(M.nf, M.nf))
+    G_suave = (G_suave + G_suave.T).tocsr()
+
     def dividir(caras, res):
+        # 1) por las aristas marcadas, si el trozo las cruza (cada cara de la placa por su lado)
+        nn, ll = connected_components(G_suave[caras][:, caras], directed=False)
+        if nn > 1:
+            partes = [caras[ll == k] for k in range(nn)]
+            grandes_p = [q for q in partes if Af[q].sum() >= max(50.0, 0.15 * a_min)]
+            if len(grandes_p) >= 2:
+                resto_p = [q for q in partes if Af[q].sum() < max(50.0, 0.15 * a_min)]
+                for q in resto_p:          # fragmentos al trozo grande con más aristas en común
+                    k = int(np.argmax([G[q][:, g].nnz for g in grandes_p]))
+                    grandes_p[k] = np.r_[grandes_p[k], q]
+                return grandes_p
         minimo = op.longitud_min
         proy = res["proy"]
         if res["extension"] < 2 * minimo:
