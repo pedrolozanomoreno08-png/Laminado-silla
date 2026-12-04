@@ -103,6 +103,11 @@ def medias_secciones(m: TriMesh, eje: Eje, estaciones, apertura, lado: int, n_pu
         sec = seccion_mas_cercana(cortar_plano(m, c, t, radio), c)
         if sec is None or not es_estrellada(sec, t):
             continue                      # sin sección de tubo limpia: queda un hueco entre tramos
+        # todas las secciones recorridas en el mismo sentido alrededor del eje (el encadenado del
+        # corte no lo garantiza; sin esto la rejilla envolvente salta de una sección a la siguiente)
+        Q = sec.P - c
+        if (np.cross(Q, np.roll(Q, -1, axis=0)) @ t).sum() < 0:
+            sec = type(sec)(sec.P[::-1].copy(), sec.N[::-1].copy(), sec.cerrada, sec.caras[::-1].copy())
         ap = a - (a @ t) * t
         if np.linalg.norm(ap) < 1e-6:
             raise ValueError("La apertura del molde es paralela al eje: no hay línea de partición")
