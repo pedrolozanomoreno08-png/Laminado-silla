@@ -340,7 +340,7 @@ def probar_darts(m3: TriMesh, neto, op: OpcionesPatronaje, molde, masa, max_dart
 
 
 def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, apertura,
-                    molde=None, progreso=None, G=None, recorte=None) -> list[Patron]:
+                    molde=None, progreso=None, G=None, recorte=None, ya_cubierto=None) -> list[Patron]:
     """Patrones que cubren las caras ``region`` (máscara sobre el molde ``M``), todos fabricables.
 
     Cada trozo (por mitad del molde y conexo) se resuelve, por orden, con: un patrón único (el
@@ -365,12 +365,6 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
         n, lab = connected_components(G[sub_idx][:, sub_idx], directed=False)
         todos_comps += [(lado, etq, sub_idx[lab == k]) for k in range(n)]
     a_min = op.longitud_min ** 2
-    grandes = np.zeros(M.nf, bool)
-    for lado, etq, c in todos_comps:
-        if Af[c].sum() >= a_min:
-            grandes[c] = True
-    lim = max(op.margen_particion, op.solape / 2)
-    dg = _distancia_desde(G, grandes, lim + 1.0) if grandes.any() else np.full(M.nf, np.inf)
 
     def resolver(caras, lado, permitir_darts=True):
         """Intenta cubrir las caras con un patrón fabricable. Devuelve un dict con 'ok' y, si se
@@ -446,10 +440,8 @@ def patrones_libres(M: TriMesh, region, nombre: str, op: OpcionesPatronaje, aper
     out = []
     for lado, etq in lados:
         base = region & ((lado_cara == lado) if op.particion else True)
-        d_borde = _distancia_desde(G, ~base, op.solape / 2 + 1.0) if base.any() else None
         comps = [c for (l_, e_, c) in todos_comps if l_ == lado
-                 and (Af[c].sum() >= a_min or not (np.all(dg[c] <= lim)
-                                                     or np.all(d_borde[c] <= op.solape / 2)))]
+                 and not (ya_cubierto is not None and ya_cubierto[c].all())]
         comps.sort(key=lambda c: -Af[c].sum())
         finales = []                                   # [(caras, resultado)]
         pendientes = list(comps)
@@ -537,6 +529,17 @@ def superficie_neta(p: Patron) -> TriMesh:
     return sub
 
 
+def cobertura_corte(M: TriMesh, patrones: list[Patron], tol: float = 1.6) -> np.ndarray:
+    """Caras del molde que quedan bajo la tela cortada de algún patrón (corte completo)."""
+    from scipy.spatial import cKDTree
+    if not patrones:
+        return np.zeros(M.nf, bool)
+    pts = np.vstack([np.vstack([p.desarrollo.malla3d.V, p.desarrollo.malla3d.face_centroids])
+                     for p in patrones])
+    d, _ = cKDTree(pts).query(M.face_centroids, distance_upper_bound=tol)
+    return np.isfinite(d)
+
+
 def cobertura_tubos(M: TriMesh, patrones: list[Patron], tol: float = 1.6) -> np.ndarray:
     """Caras del molde cubiertas por la zona neta de los patrones de tubo."""
     from scipy.spatial import cKDTree
@@ -581,15 +584,15 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
     cubierto = cobertura_tubos(M, todos)
     G = _grafo_caras(M)
     resto = ~cubierto
-    # restos que quedan enteros a menos de medio solape de un tubo (tiras junto a los bordes, anillos
-    # entre la última sección y el borde de la pieza): ya los cubre el corte del propio tubo
-    if cubierto.any() and resto.any():
-        dist = _distancia_desde(G, cubierto, op.solape / 2 + 1.0)
+    # tela realmente cortada de los tubos (con solapes y vueltas): lo que queda debajo ya está
+    # cubierto aunque no sea zona neta de ningún tubo
+    corte_tubos = cobertura_corte(M, todos)
+    if resto.any():
         idx = np.nonzero(resto)[0]
         n, lab = connected_components(G[idx][:, idx], directed=False)
         for k in range(n):
             comp = idx[lab == k]
-            if np.all(dist[comp] <= op.solape / 2):
+            if corte_tubos[comp].all():
                 resto[comp] = False
     recorte = bordes_de_recorte(M, G)
     resto &= ~recorte
@@ -604,9 +607,17 @@ def patronar_molde(M: TriMesh, zonas_tubo: dict, op: OpcionesPatronaje, zonas_li
         reg = resto & caras & ~asignado
         if reg.any():
             if procesar is None or nombre in procesar:
-                todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte)
+                todos += patrones_libres(M, reg, nombre, op, a, molde, progreso, G, recorte, corte_tubos)
             asignado |= reg
     reg = resto & ~asignado
     if reg.any() and (procesar is None or "RESTO" in procesar):
-        todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G, recorte)
+        todos += patrones_libres(M, reg, "RESTO", op, a, molde, progreso, G, recorte, corte_tubos)
+    # nombres únicos (son también los nombres de los DXF)
+    vistos = {}
+    for p in todos:
+        if p.nombre in vistos:
+            vistos[p.nombre] += 1
+            p.nombre = f"{p.nombre}-{chr(ord('a') + vistos[p.nombre] - 1)}"
+        else:
+            vistos[p.nombre] = 1
     return todos

@@ -332,8 +332,10 @@ def patrones_zona_tubular(m: TriMesh, zona: str, op: OpcionesPatronaje, apertura
             eje = seguir_eje(sub, paso=op.paso_eje)
         except ValueError:
             break
-        primero = 1 + max([0] + [int(p.nombre.split("-")[-1].lstrip("ID").split("-")[0] or 0)
-                                 for p in out if p.nombre.split("-")[-1].lstrip("ID").isdigit()])
+        import re
+        nums = [int(m.group(1)) for p in out
+                for m in [re.match(rf"^{re.escape(zona)}-[ID]?(\d+)", p.nombre)] if m]
+        primero = 1 + max([0] + nums)
         nuevos = patrones_tubo(sub, zona, op, eje=eje, apertura=apertura, progreso=progreso,
                                primer_numero=primero)
         if not nuevos:
